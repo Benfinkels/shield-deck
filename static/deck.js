@@ -26,8 +26,10 @@
   var castHwnd = null;
   var castFull = false;
   var castActive = false;
-  var currentMode = "mixer"; // "mixer" | "deck" | "video"
+  var currentMode = "mixer"; // "mixer" | "video"
   var deckButtons = [];
+  var currentBank = 0; // 0 = buttons 0..8, 1 = buttons 9..17
+  var BANK_SIZE = 9;
   var lastOutputLabel = "SPEAKERS";
   var sheldonOnline = null;
   var activeSnapBtn = null;
@@ -423,29 +425,24 @@
       });
     }
 
-    // Quick Action Pads
-    document.getElementById("padMicMute").addEventListener("click", function () {
-      sendCommand({ action: "toggle_mute", id: "mic" });
+    // Unified Video toggle button (MIXER <-> VIDEO)
+    document.getElementById("btnVideoToggle").addEventListener("click", function () {
+      if (currentMode === "video") {
+        stopCast();
+      } else {
+        openWindowPicker();
+      }
     });
-    document.getElementById("padDiscordMute").addEventListener("click", function () {
-      sendCommand({ action: "toggle_mute", id: "discord" });
-    });
-    document.getElementById("padMasterMute").addEventListener("click", function () {
-      sendCommand({ action: "toggle_mute", id: "master" });
-    });
-    document.getElementById("padThrowVideo").addEventListener("click", openWindowPicker);
 
-    // 3-way Mode Switcher (MIX / DECK / VID)
-    var mPills = document.querySelectorAll(".mode-pill");
-    for (var mp = 0; mp < mPills.length; mp++) {
-      mPills[mp].addEventListener("click", function () {
-        var mode = this.getAttribute("data-mode");
-        if (mode === "video") {
-          if (castActive) setMode("video");
-          else openWindowPicker();
-        } else {
-          setMode(mode);
+    // Stream Deck Bank 1 / Bank 2 switcher
+    var bPills = document.querySelectorAll(".bank-pill");
+    for (var bp = 0; bp < bPills.length; bp++) {
+      bPills[bp].addEventListener("click", function () {
+        currentBank = parseInt(this.getAttribute("data-bank"), 10) || 0;
+        for (var j = 0; j < bPills.length; j++) {
+          bPills[j].classList.toggle("active", j === currentBank);
         }
+        renderDeckGrid();
       });
     }
 
@@ -674,11 +671,12 @@
       pumpCastFrame();
     }
     document.getElementById("mixerView").style.display = mode === "mixer" ? "flex" : "none";
-    document.getElementById("deckView").classList.toggle("hidden", mode !== "deck");
     document.getElementById("castView").classList.toggle("hidden", mode !== "video");
-    var pills = document.querySelectorAll(".mode-pill");
-    for (var i = 0; i < pills.length; i++) {
-      pills[i].classList.toggle("active", pills[i].getAttribute("data-mode") === mode);
+    var vBtn = document.getElementById("btnVideoToggle");
+    if (vBtn) {
+      vBtn.classList.toggle("active", mode === "video");
+      document.getElementById("vidBtnIco").textContent = mode === "video" ? "☰" : "▶";
+      document.getElementById("vidBtnLbl").textContent = mode === "video" ? "CONSOLE" : "VIDEO";
     }
   }
 
@@ -695,6 +693,8 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         deckButtons = data.buttons || [];
+        var bankWrap = document.getElementById("bankPills");
+        if (bankWrap) bankWrap.style.display = deckButtons.length > BANK_SIZE ? "flex" : "none";
         renderDeckGrid();
       })
       .catch(function () {});
@@ -704,7 +704,9 @@
     var grid = document.getElementById("deckGrid");
     if (!grid) return;
     grid.innerHTML = "";
-    for (var i = 0; i < deckButtons.length; i++) {
+    var start = currentBank * BANK_SIZE;
+    var slice = deckButtons.slice(start, start + BANK_SIZE);
+    for (var i = 0; i < slice.length; i++) {
       (function (btn) {
         var el = document.createElement("button");
         el.className = "deck-key";
@@ -719,7 +721,7 @@
           triggerDeckButton(btn, el);
         });
         grid.appendChild(el);
-      })(deckButtons[i]);
+      })(slice[i]);
     }
     syncDeckButtonBadges();
   }
@@ -912,19 +914,6 @@
     discordPeak = channelMap.discord ? channelMap.discord.peak : 0;
     gamePeak = channelMap.game ? channelMap.game.peak : 0;
 
-    // Quick Action Pad states
-    var micMuted = channelMap.mic && channelMap.mic.muted;
-    document.getElementById("padMicMute").classList.toggle("alert", !!micMuted);
-    document.getElementById("padMicLbl").textContent = micMuted ? "MIC MUTED" : "MIC LIVE";
-
-    var discMuted = channelMap.discord && channelMap.discord.muted;
-    document.getElementById("padDiscordMute").classList.toggle("alert", !!discMuted);
-    document.getElementById("padDiscordLbl").textContent = discMuted ? "DISC MUTED" : "DISCORD";
-
-    var mMuted = channelMap.master && channelMap.master.muted;
-    document.getElementById("padMasterMute").classList.toggle("alert", !!mMuted);
-    document.getElementById("padMasterLbl").textContent = mMuted ? "SILENCED" : "ALL AUDIO";
-
     if (state.output_name) {
       document.getElementById("outputName").textContent = state.output_name.toUpperCase();
       lastOutputLabel = (channelMap.master && channelMap.master.sub) ? channelMap.master.sub : state.output_name.slice(0, 14).toUpperCase();
@@ -961,7 +950,12 @@
     };
     ws.onmessage = function (ev) {
       try {
-        applyServerState(JSON.parse(ev.data));
+        var data = JSON.parse(ev.data);
+        if (data && data.event === "reload") {
+          location.reload();
+          return;
+        }
+        applyServerState(data);
       } catch (e) {}
     };
     ws.onclose = function () {

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/deck.css" />
 </head>
 <body class="theme-nixie">
-  <!-- Layered Theme Artwork Backdrops (preloaded for zero-flicker swiping) -->
+  <!-- Layered Theme Artwork Backdrops -->
   <div id="bgLayer">
     <div class="bg-img bg-nixie active"></div>
     <div class="bg-img bg-ghibli"></div>
@@ -17,15 +17,14 @@
     <div class="bg-vignette"></div>
   </div>
 
-  <!-- Live 60fps Audio-Reactive Animation Canvas -->
+  <!-- Optimized 30fps Audio-Reactive Ambient FX Canvas -->
   <canvas id="fxCanvas"></canvas>
 
-  <!-- Main 100vw x 100vh Deck Frame (960x600 CSS px @ 2x = 1920x1200 physical) -->
+  <!-- Main 100vw x 100vh Unified Console (960x600 CSS @ 2x = 1920x1200) -->
   <div id="app">
-    <!-- TOP HEADER BAR (also acts as swipe handle) -->
+    <!-- SLIM TOP HEADER (No redundant theme pills — swipe or tap bottom dots!) -->
     <header id="topBar">
       <div class="header-left">
-        <!-- Nixie Vacuum Tube Clock / Theme Clock -->
         <div id="clockWrap" class="clock-wrap">
           <div class="nixie-bank" id="nixieBank">
             <div class="nixie-tube"><span class="ghost">8</span><span class="lit" id="nx0">1</span></div>
@@ -44,11 +43,18 @@
         </div>
       </div>
 
+      <!-- Media Transport right in the top center (frees up huge Stream Deck space!) -->
       <div class="header-center">
-        <div class="theme-pills" id="themePills">
-          <button class="theme-pill active" data-theme="nixie">NIXIE</button>
-          <button class="theme-pill" data-theme="ghibli">GHIBLI</button>
-          <button class="theme-pill" data-theme="cyberpunk">CYBER</button>
+        <div class="top-media-bar">
+          <button class="top-media-btn" data-media="prev" aria-label="Previous">
+            <svg class="svg-ico-sm" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+          </button>
+          <button class="top-media-btn primary-media" data-media="play_pause" aria-label="Play Pause">
+            <svg class="svg-ico-sm" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z"/></svg>
+          </button>
+          <button class="top-media-btn" data-media="next" aria-label="Next">
+            <svg class="svg-ico-sm" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zm-10 0l8.5 6L6 18V6z"/></svg>
+          </button>
         </div>
       </div>
 
@@ -58,81 +64,42 @@
           <span class="tele-item"><em class="tele-lbl">CPU</em> <b id="teleCpu">--%</b></span>
           <span class="ws-dot" id="wsDot" title="Hyperion Link"></span>
         </div>
-        <div class="mode-pills" id="modePills">
-          <button class="mode-pill active" data-mode="mixer">MIX</button>
-          <button class="mode-pill" data-mode="deck">DECK</button>
-          <button class="mode-pill" data-mode="video">VID</button>
-        </div>
+        <button id="btnVideoToggle" class="video-toggle-btn">
+          <span class="vid-ico" id="vidBtnIco">▶</span>
+          <span id="vidBtnLbl">VIDEO</span>
+        </button>
       </div>
     </header>
 
-    <!-- MAIN MIXER DECK VIEW -->
+    <!-- UNIFIED MAIN CONSOLE: 5 LIVE VOLUME FADERS (LEFT) + GAUGE & 3x3 STREAM DECK (RIGHT) -->
     <main id="mixerView">
-      <!-- 5 Touch Volume Fader Channels -->
-      <section id="faderBank" class="fader-bank">
-        <!-- Populated dynamically from deck.js for crisp structure -->
-      </section>
+      <section id="faderBank" class="fader-bank"></section>
 
-      <!-- RIGHT CONTROL SIDEBAR (Live Gauge + Media Deck + Quick Pads) -->
       <aside id="sidePanel" class="side-panel">
-        <!-- Audio-Reactive Live Visual Widget (Analog VU / Ghibli Spirit Orb / Cyber Spectrum) -->
+        <!-- Compact Live Audio-Reactive Gauge -->
         <div class="panel-card gauge-card">
           <div class="card-head">
-            <span class="card-title" id="gaugeTitle">OUTPUT MONITOR</span>
+            <span class="card-title" id="gaugeTitle">ANALOG VU</span>
             <span class="output-tag" id="outputName">SPEAKERS</span>
           </div>
           <canvas id="gaugeCanvas" class="gauge-canvas"></canvas>
         </div>
 
-        <!-- Media Transport Deck -->
-        <div class="panel-card media-card">
-          <div class="card-head">
-            <span class="card-title">MEDIA TRANSPORT</span>
-            <span class="card-sub" id="mediaSub">HYPERION</span>
+        <!-- Integrated 3x3 (9-Button) Stream Deck with Bank 1/2 Switcher -->
+        <div class="panel-card deck-panel-card">
+          <div class="card-head deck-card-head">
+            <span class="card-title">STREAM DECK</span>
+            <div class="bank-pills" id="bankPills">
+              <button class="bank-pill active" data-bank="0">BANK 1</button>
+              <button class="bank-pill" data-bank="1">BANK 2</button>
+            </div>
           </div>
-          <div class="media-btns">
-            <button class="pad-btn media-btn" data-media="prev" aria-label="Previous">
-              <svg class="svg-ico" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
-            </button>
-            <button class="pad-btn media-btn primary-pad" data-media="play_pause" aria-label="Play Pause">
-              <svg class="svg-ico" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z"/></svg>
-            </button>
-            <button class="pad-btn media-btn" data-media="next" aria-label="Next">
-              <svg class="svg-ico" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zm-10 0l8.5 6L6 18V6z"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- Big Quick Action Pads -->
-        <div class="panel-card pads-card">
-          <div class="pads-grid">
-            <button id="padMicMute" class="action-pad mic-pad">
-              <svg class="pad-svg" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
-              <span class="pad-lbl" id="padMicLbl">MIC LIVE</span>
-            </button>
-            <button id="padDiscordMute" class="action-pad discord-pad">
-              <svg class="pad-svg" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/></svg>
-              <span class="pad-lbl" id="padDiscordLbl">DISCORD</span>
-            </button>
-            <button id="padMasterMute" class="action-pad master-pad">
-              <svg class="pad-svg" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg>
-              <span class="pad-lbl" id="padMasterLbl">ALL AUDIO</span>
-            </button>
-            <button id="padThrowVideo" class="action-pad cast-pad">
-              <svg class="pad-svg" viewBox="0 0 24 24"><path d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6v2h6v-2h6a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 14H3V5h18v12zm-11-2l6-4-6-4v8z"/></svg>
-              <span class="pad-lbl">VIDEO DECK</span>
-            </button>
-          </div>
+          <div id="deckGrid" class="deck-grid"></div>
         </div>
       </aside>
     </main>
 
-    <!-- STREAM DECK 4x3 CUSTOM BUTTON GRID VIEW -->
-    <section id="deckView" class="deck-view hidden">
-      <div id="deckGrid" class="deck-grid"></div>
-    </section>
-
-    <!-- WINDOW / VIDEO CAST VIEW (Split or Fullscreen) -->
+    <!-- VIDEO DECK VIEW (Split or Fullscreen) -->
     <section id="castView" class="cast-view hidden">
       <div id="castVideoPane" class="cast-video-pane">
         <img id="castStreamImg" class="cast-stream-img fill-mode" alt="" />
@@ -144,12 +111,11 @@
             <button id="btnFitMode" class="mini-btn">FILL</button>
             <button id="btnCastPick" class="mini-btn">SOURCE</button>
             <button id="btnCastFull" class="mini-btn">FULL</button>
-            <button id="btnCastClose" class="mini-btn danger">MIXER</button>
+            <button id="btnCastClose" class="mini-btn danger">CLOSE</button>
           </div>
         </div>
       </div>
 
-      <!-- Compact Live Mixer Sidebar while watching Video -->
       <aside id="castMixerPane" class="cast-mixer-pane">
         <div class="cast-mixer-head">
           <span>LIVE MIXER</span>
@@ -163,13 +129,12 @@
       </aside>
     </section>
 
-    <!-- BOTTOM SWIPE HINT & ACTIVE SESSIONS RAIL -->
+    <!-- CLEAN FOOTER: Theme Switcher Dots (Tap or Swipe) + Live Sessions -->
     <footer id="bottomBar">
-      <div class="swipe-hint">◀ SWIPE TO SWITCH THEME ▶</div>
       <div class="theme-dots" id="themeDots">
-        <span class="t-dot active" data-theme="nixie"></span>
-        <span class="t-dot" data-theme="ghibli"></span>
-        <span class="t-dot" data-theme="cyberpunk"></span>
+        <button class="t-dot active" data-theme="nixie" title="Nixie">NIXIE</button>
+        <button class="t-dot" data-theme="ghibli" title="Ghibli">GHIBLI</button>
+        <button class="t-dot" data-theme="cyberpunk" title="Cyberpunk">CYBER</button>
       </div>
       <div class="session-rail" id="sessionRail">HYPERION WASAPI READY</div>
     </footer>
@@ -192,7 +157,7 @@
     </div>
   </div>
 
-  <!-- LIVE CAMERA SNAPSHOT MODAL (e.g. Wyze Doorbell Peek) -->
+  <!-- LIVE CAMERA SNAPSHOT MODAL -->
   <div id="snapModal" class="modal hidden">
     <div class="modal-card snap-modal-card">
       <div class="modal-head">

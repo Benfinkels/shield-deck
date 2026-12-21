@@ -606,9 +606,26 @@ async def stream_window(hwnd: int, fps: int = 16, max_w: int = 1120):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
+_ws_clients: set[WebSocket] = set()
+
+
+@app.post("/api/reload_clients")
+async def api_reload_clients():
+    dead = []
+    for client in list(_ws_clients):
+        try:
+            await client.send_text(json.dumps({"event": "reload"}))
+        except Exception:
+            dead.append(client)
+    for d in dead:
+        _ws_clients.discard(d)
+    return {"ok": True, "notified": len(_ws_clients)}
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
+    _ws_clients.add(ws)
 
     async def sender():
         while True:
@@ -642,6 +659,8 @@ async def ws_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         send_task.cancel()
         recv_task.cancel()
+    finally:
+        _ws_clients.discard(ws)
 
 
 if STATIC_DIR.exists():
