@@ -148,7 +148,7 @@
         document.getElementById("volLbl").textContent = pct + "%";
       }
 
-      const btns = (cfgRes.buttons || []).slice(18);
+      const btns = (cfgRes.buttons || []).filter(b => b.type === "sound");
       const slotSel = document.getElementById("selSlot");
       const grid = document.getElementById("padGrid");
       slotSel.innerHTML = "";
