@@ -1044,10 +1044,17 @@ async def api_sounds_devices():
 @app.post("/api/sounds/routing")
 async def api_sounds_routing(body: dict[str, Any]):
     cfg = load_deck_config()
+    cur = cfg.get("sfx_routing", {})
+    if body.get("keep_devices"):
+        primary = str(cur.get("primary", ""))
+        secondary = str(cur.get("secondary", ""))
+    else:
+        primary = str(body.get("primary", ""))
+        secondary = str(body.get("secondary", ""))
     cfg["sfx_routing"] = {
-        "primary": str(body.get("primary", "")),
-        "secondary": str(body.get("secondary", "")),
-        "volume": max(0.05, min(1.5, float(body.get("volume", 0.85)))),
+        "primary": primary,
+        "secondary": secondary,
+        "volume": max(0.05, min(1.5, float(body.get("volume", cur.get("volume", 0.85))))),
     }
     save_deck_config(cfg)
     return {"ok": True}

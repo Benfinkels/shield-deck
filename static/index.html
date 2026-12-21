@@ -64,10 +64,15 @@
           <span class="tele-item"><em class="tele-lbl">CPU</em> <b id="teleCpu">--%</b></span>
           <span class="ws-dot" id="wsDot" title="Hyperion Link"></span>
         </div>
-        <button id="btnVideoToggle" class="video-toggle-btn">
-          <span class="vid-ico" id="vidBtnIco">▶</span>
-          <span id="vidBtnLbl">VIDEO</span>
-        </button>
+        <div class="top-action-group">
+          <button id="btnSfxToggle" class="top-action-btn">
+            <span id="sfxBtnLbl">SFX</span>
+          </button>
+          <button id="btnVideoToggle" class="video-toggle-btn">
+            <span class="vid-ico" id="vidBtnIco">▶</span>
+            <span id="vidBtnLbl">VIDEO</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -92,14 +97,30 @@
             <div class="bank-pills" id="bankPills">
               <button class="bank-pill active" data-bank="0">B1</button>
               <button class="bank-pill" data-bank="1">B2</button>
-              <button class="bank-pill" data-bank="2">SFX</button>
-              <button class="bank-pill" data-bank="3">SFX2</button>
             </div>
           </div>
           <div id="deckGrid" class="deck-grid"></div>
         </div>
       </aside>
     </main>
+
+    <!-- FULL-PAGE SOUNDBOARD VIEW (All 16+ Meme Pads + Live SFX Volume + Stop All) -->
+    <section id="sfxView" class="sfx-view hidden">
+      <div class="sfx-toolbar">
+        <div class="sfx-title-wrap">
+          <span class="sfx-title">SOUNDBOARD</span>
+          <span class="sfx-badge" id="sfxRouteBadge">HEADPHONES + DISCORD</span>
+        </div>
+        <div class="sfx-vol-wrap">
+          <span class="sfx-vol-lbl">SFX VOL <b id="sfxVolPct">42%</b></span>
+          <div id="sfxVolTrack" class="sfx-vol-track">
+            <div id="sfxVolFill" class="sfx-vol-fill"></div>
+          </div>
+        </div>
+        <button id="btnStopAllSfx" class="mini-btn danger sfx-stop-btn">■ STOP ALL</button>
+      </div>
+      <div id="sfxFullGrid" class="sfx-full-grid"></div>
+    </section>
 
     <!-- VIDEO DECK VIEW (Split or Fullscreen) -->
     <section id="castView" class="cast-view hidden">

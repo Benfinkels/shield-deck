@@ -26,9 +26,11 @@
   var castHwnd = null;
   var castFull = false;
   var castActive = false;
-  var currentMode = "mixer"; // "mixer" | "video"
+  var currentMode = "mixer"; // "mixer" | "sfx" | "video"
   var deckButtons = [];
-  var currentBank = 0; // 0 = buttons 0..8, 1 = buttons 9..17
+  var sfxButtons = [];
+  var sfxVolume = 0.42;
+  var currentBank = 0; // 0 = B1 (0..8), 1 = B2 (9..17)
   var BANK_SIZE = 9;
   var lastOutputLabel = "SPEAKERS";
   var sheldonOnline = null;
@@ -428,6 +430,63 @@
       });
     }
 
+    // Full-Page SFX Soundboard toggle button (MIXER <-> SFX)
+    document.getElementById("btnSfxToggle").addEventListener("click", function () {
+      setMode(currentMode === "sfx" ? "mixer" : "sfx");
+    });
+
+    // Stop All SFX button
+    document.getElementById("btnStopAllSfx").addEventListener("click", function () {
+      var stopBtn = sfxButtons.find ? sfxButtons.find(function (b) { return b.file === "__stop__"; }) : null;
+      var targetId = stopBtn ? stopBtn.id : "sfx_stop";
+      fetch("/api/deck/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: targetId })
+      }).then(function () { showToast("STOPPED ALL SFX"); }).catch(function () {});
+    });
+
+    // Tablet-side live SFX Volume slider inside Full-Page Soundboard
+    (function bindSfxVolSlider() {
+      var track = document.getElementById("sfxVolTrack");
+      if (!track) return;
+      var rect = null;
+      var lastSent = 0;
+      function updateSfxVol(clientX, commit) {
+        if (!rect || rect.width <= 0) return;
+        var v = Math.max(0.05, Math.min(1.0, (clientX - rect.left) / rect.width));
+        sfxVolume = v;
+        renderSfxVolume();
+        var now = Date.now();
+        if (commit || now - lastSent > 120) {
+          lastSent = now;
+          fetch("/api/sounds/routing", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ primary: "", secondary: "", volume: Number(v.toFixed(2)), keep_devices: true })
+          }).catch(function () {});
+        }
+      }
+      track.addEventListener("touchstart", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        rect = track.getBoundingClientRect();
+        if (e.changedTouches.length) updateSfxVol(e.changedTouches[0].clientX, false);
+      }, { passive: false });
+      track.addEventListener("touchmove", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.changedTouches.length) updateSfxVol(e.changedTouches[0].clientX, false);
+      }, { passive: false });
+      track.addEventListener("touchend", function (e) {
+        if (e.changedTouches.length) updateSfxVol(e.changedTouches[0].clientX, true);
+      }, { passive: true });
+      var md = false;
+      track.addEventListener("mousedown", function (e) {
+        md = true; rect = track.getBoundingClientRect(); updateSfxVol(e.clientX, false);
+      });
+      window.addEventListener("mousemove", function (e) { if (md) updateSfxVol(e.clientX, false); });
+      window.addEventListener("mouseup", function (e) { if (md) { md = false; updateSfxVol(e.clientX, true); } });
+    })();
+
     // Unified Video toggle button (MIXER <-> VIDEO)
     document.getElementById("btnVideoToggle").addEventListener("click", function () {
       if (currentMode === "video") {
@@ -494,7 +553,7 @@
       if (e.touches.length !== 1) return;
       if (Object.keys(draggingChannels).length > 0) return;
       var target = e.target;
-      if (target && target.closest && (target.closest(".fader-stage") || target.closest(".mini-slider-track") || target.closest(".modal"))) {
+      if (target && target.closest && (target.closest(".fader-stage") || target.closest(".mini-slider-track") || target.closest("#sfxVolTrack") || target.closest(".modal"))) {
         return;
       }
       swipeActive = true;
@@ -674,33 +733,89 @@
       pumpCastFrame();
     }
     document.getElementById("mixerView").style.display = mode === "mixer" ? "flex" : "none";
+    document.getElementById("sfxView").classList.toggle("hidden", mode !== "sfx");
     document.getElementById("castView").classList.toggle("hidden", mode !== "video");
+
+    var sBtn = document.getElementById("btnSfxToggle");
+    if (sBtn) {
+      sBtn.classList.toggle("active", mode === "sfx");
+      document.getElementById("sfxBtnLbl").textContent = mode === "sfx" ? "MIXER" : "SFX";
+    }
     var vBtn = document.getElementById("btnVideoToggle");
     if (vBtn) {
       vBtn.classList.toggle("active", mode === "video");
       document.getElementById("vidBtnIco").textContent = mode === "video" ? "☰" : "▶";
-      document.getElementById("vidBtnLbl").textContent = mode === "video" ? "CONSOLE" : "VIDEO";
+      document.getElementById("vidBtnLbl").textContent = mode === "video" ? "MIXER" : "VIDEO";
     }
   }
 
   function showToast(msg) {
-    var el = document.getElementById("deckToast");
-    el.textContent = msg;
-    el.classList.remove("hidden");
+    var toast = document.getElementById("deckToast");
+    if (!toast) return;
+    toast.textContent = String(msg || "");
+    toast.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 2200);
+    toastTimer = setTimeout(function () {
+      toast.classList.add("hidden");
+    }, 2000);
+  }
+
+  function renderSfxVolume() {
+    var fill = document.getElementById("sfxVolFill");
+    var pct = document.getElementById("sfxVolPct");
+    if (fill) fill.style.transform = "scaleX(" + sfxVolume.toFixed(3) + ")";
+    if (pct) pct.textContent = Math.round(sfxVolume * 100) + "%";
   }
 
   function loadDeckButtons() {
     fetch("/api/deck/buttons")
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        deckButtons = data.buttons || [];
+        var all = data.buttons || [];
+        deckButtons = [];
+        sfxButtons = [];
+        for (var i = 0; i < all.length; i++) {
+          if (all[i].type === "sound") sfxButtons.push(all[i]);
+          else deckButtons.push(all[i]);
+        }
         var bankWrap = document.getElementById("bankPills");
         if (bankWrap) bankWrap.style.display = deckButtons.length > BANK_SIZE ? "flex" : "none";
         renderDeckGrid();
+        renderSfxFullGrid();
       })
       .catch(function () {});
+    fetch("/api/sounds/devices")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.volume != null) {
+          sfxVolume = Number(d.volume);
+          renderSfxVolume();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function renderSfxFullGrid() {
+    var grid = document.getElementById("sfxFullGrid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    var playable = [];
+    for (var i = 0; i < sfxButtons.length; i++) {
+      if (sfxButtons[i].file !== "__stop__") playable.push(sfxButtons[i]);
+    }
+    for (var j = 0; j < playable.length; j++) {
+      (function (btn) {
+        var el = document.createElement("button");
+        el.className = "sfx-pad";
+        el.innerHTML =
+          '<span class="sfx-pad-lbl">' + escapeHtml(btn.label || btn.id) + "</span>" +
+          '<span class="sfx-pad-sub">' + escapeHtml(btn.sub || "MEME SFX") + "</span>";
+        el.addEventListener("click", function () {
+          triggerDeckButton(btn, el);
+        });
+        grid.appendChild(el);
+      })(playable[j]);
+    }
   }
 
   function renderDeckGrid() {
