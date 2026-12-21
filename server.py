@@ -352,6 +352,57 @@ def _transcribe_and_send_agy(audio_44k: np.ndarray) -> None:
         mic_bridge._voice_status = "idle"
 
 
+def _restore_hwnd(hwnd: int | None) -> None:
+    if not hwnd or not user32.IsWindow(hwnd):
+        return
+    fg = user32.GetForegroundWindow()
+    if fg == hwnd:
+        return
+    fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+    if fg_tid and fg_tid != cur_tid:
+        user32.AttachThreadInput(cur_tid, fg_tid, True)
+    try:
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if fg_tid and fg_tid != cur_tid:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+
+def _toggle_agy_ctrl_m(auto_send: bool = False) -> str:
+    """60ms focus-hop to fire Antigravity's native Ctrl+M voice transcriber + auto-mute Discord."""
+    prev_fg = user32.GetForegroundWindow()
+    starting = mic_bridge.voice_status != "recording"
+
+    if starting:
+        with mic_bridge._lock:
+            mic_bridge._prev_muted_before_rec = mic_bridge._muted
+            mic_bridge._muted = True
+            mic_bridge._voice_status = "recording"
+    else:
+        with mic_bridge._lock:
+            mic_bridge._muted = mic_bridge._prev_muted_before_rec
+            mic_bridge._voice_status = "idle"
+
+    focused = focus_window_by_proc("Antigravity.exe", no_activate=False)
+    if focused:
+        time.sleep(0.055)
+        send_hotkey_combo(["ctrl", "m"])
+        time.sleep(0.065)
+        if not starting and auto_send:
+            time.sleep(0.65)
+            send_hotkey_combo(["enter"])
+            time.sleep(0.05)
+        _restore_hwnd(prev_fg)
+        return "AGY Listening (Discord muted!)" if starting else "AGY Voice Stopped (Discord restored)"
+
+    # Rollback status if Antigravity window wasn't open
+    with mic_bridge._lock:
+        mic_bridge._muted = mic_bridge._prev_muted_before_rec
+        mic_bridge._voice_status = "idle"
+    return "Antigravity window not found"
+
+
 def focus_window_by_proc(proc_match: str, no_activate: bool = True) -> bool:
     """Bring an already-running desktop app to the top of its monitor WITHOUT stealing game focus.
 
@@ -494,6 +545,8 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
             return "Waking Sheldon... opening shortly"
         webbrowser.open(url)
         return "Opened in browser"
+    if stype == "agy_ctrl_m":
+        return _toggle_agy_ctrl_m(auto_send=bool(step.get("auto_send", False)))
     if stype == "voice_agy":
         if not mic_bridge.active:
             return "VB-Cable bridge offline"
