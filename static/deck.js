@@ -1008,6 +1008,18 @@
   var fxW = 960;
   var fxH = 600;
   var lastFxFrame = 0;
+  var lastTouchTs = Date.now();
+  var isIdleDim = false;
+
+  function markActive() {
+    lastTouchTs = Date.now();
+    if (isIdleDim) {
+      isIdleDim = false;
+      document.body.style.opacity = "1";
+    }
+  }
+  window.addEventListener("touchstart", markActive, { passive: true });
+  window.addEventListener("mousedown", markActive, { passive: true });
 
   // Pre-bake tiny radial glow sprites ONCE at startup (eliminates 45+ createRadialGradient calls/frame!)
   function makeGlowSprite(size, inner, mid, outer) {
@@ -1066,8 +1078,15 @@
 
     // Pause ambient canvas while dragging faders so touch tracking gets 100% of Tegra K1 @ 60fps!
     if (activeDragCount > 0 || currentMode === "video") return;
-    // Steady 30fps cap (33ms) prevents frame pacing jitter & thermal throttling on Tegra K1
-    if (t - lastFxFrame < 33) return;
+
+    // Power-saver after 3 min idle: gently dim and ease ambient FX to 12fps (wakes instantly on touch)
+    var idleMs = Date.now() - lastTouchTs;
+    if (idleMs > 180000 && !isIdleDim) {
+      isIdleDim = true;
+      document.body.style.opacity = "0.72";
+    }
+    var minInterval = isIdleDim ? 85 : 33; // 12fps idle vs 30fps active
+    if (t - lastFxFrame < minInterval) return;
     lastFxFrame = t;
 
     var w = fxW;

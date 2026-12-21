@@ -1,6 +1,7 @@
 package com.ben.shielddeck;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -14,14 +15,28 @@ import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
     private static final String URL_USB = "http://127.0.0.1:8765/";
+    private static final String PREFS = "shield_deck_prefs";
+    private static final String KEY_HOST = "lan_host";
+
     private WebView webView;
     private final Handler handler = new Handler();
+    private String lanUrl = "";
+    private boolean tryLan = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemUI();
+
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String extraHost = getIntent() != null ? getIntent().getStringExtra("host") : null;
+        if (extraHost != null && extraHost.startsWith("http")) {
+            lanUrl = extraHost.endsWith("/") ? extraHost : (extraHost + "/");
+            prefs.edit().putString(KEY_HOST, lanUrl).apply();
+        } else {
+            lanUrl = prefs.getString(KEY_HOST, "");
+        }
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#090a0e"));
@@ -51,7 +66,14 @@ public class MainActivity extends Activity {
         });
 
         setContentView(webView);
-        webView.loadUrl(URL_USB);
+        // Prefer saved LAN URL when running on wall charger; falls back cleanly to USB adb reverse
+        if (!lanUrl.isEmpty()) {
+            tryLan = true;
+            webView.loadUrl(lanUrl);
+        } else {
+            tryLan = false;
+            webView.loadUrl(URL_USB);
+        }
     }
 
     private void scheduleRetry() {
@@ -59,9 +81,14 @@ public class MainActivity extends Activity {
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                webView.loadUrl(URL_USB);
+                if (!lanUrl.isEmpty()) {
+                    tryLan = !tryLan;
+                    webView.loadUrl(tryLan ? lanUrl : URL_USB);
+                } else {
+                    webView.loadUrl(URL_USB);
+                }
             }
-        }, 2000);
+        }, 2200);
     }
 
     @Override
