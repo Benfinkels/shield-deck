@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shield Deck — Soundboard Manager</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0d14; color: #eef2f8; font-family: "Segoe UI", system-ui, sans-serif;
+      max-width: 960px; margin: 0 auto; padding: 28px 20px;
+    }
+    h1 { font-size: 24px; margin-bottom: 6px; color: #00f0ff; }
+    .sub { color: #8c9bb0; font-size: 13px; margin-bottom: 22px; }
+    .card {
+      background: #131724; border: 1px solid #242d42; border-radius: 14px;
+      padding: 18px; margin-bottom: 18px;
+    }
+    .card h2 { font-size: 14px; letter-spacing: 1px; color: #b7c6db; margin-bottom: 12px; text-transform: uppercase; }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+    label { font-size: 12px; color: #9eb0c9; display: block; margin-bottom: 4px; }
+    input[type="text"], select {
+      background: #0b0e17; color: #fff; border: 1px solid #2c3852; border-radius: 8px;
+      padding: 9px 12px; font-size: 13px; min-width: 190px;
+    }
+    .dropzone {
+      border: 2px dashed #2e4866; border-radius: 12px; padding: 26px; text-align: center;
+      color: #8fb4d9; cursor: pointer; transition: all 0.15s ease; margin-bottom: 12px;
+    }
+    .dropzone.over { border-color: #00f0ff; background: rgba(0, 240, 255, 0.08); color: #fff; }
+    .btn {
+      border: 1px solid #00f0ff; background: rgba(0, 240, 255, 0.14); color: #00f0ff;
+      font-weight: 700; font-size: 12px; letter-spacing: 1px; padding: 10px 16px;
+      border-radius: 9px; cursor: pointer;
+    }
+    .btn:hover { background: rgba(0, 240, 255, 0.25); }
+    .btn.secondary { border-color: #3a4a6b; background: #1a2133; color: #d5e0f0; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .pad {
+      background: #0e121d; border: 1px solid #253049; border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .pad-title { font-weight: 800; font-size: 14px; margin-bottom: 3px; }
+    .pad-sub { font-size: 11px; color: #7e92ad; margin-bottom: 10px; }
+    .pad-actions { display: flex; gap: 8px; }
+    .status { font-size: 12px; color: #4ade80; margin-left: 10px; }
+    .tip { font-size: 12px; color: #8c9bb0; line-height: 1.5; }
+    .tip code { background: #1a2234; padding: 2px 6px; border-radius: 5px; color: #ffd180; }
+  </style>
+</head>
+<body>
+  <h1>Shield Deck — Soundboard Manager</h1>
+  <p class="sub">Upload any <b>.mp3 / .wav / .ogg / .m4a</b> meme clip — auto-converts via ffmpeg, assigns to an SFX pad, and live-updates your tablet.</p>
+
+  <div class="card">
+    <h2>1. Audio Routing (Headphones + Optional Discord Mic Cable)</h2>
+    <div class="row">
+      <div>
+        <label>Primary Output (Your Headphones)</label>
+        <select id="selPrimary"></select>
+      </div>
+      <div>
+        <label>Secondary Output (Discord Virtual Mic / VB-Cable)</label>
+        <select id="selSecondary"></select>
+      </div>
+      <div>
+        <label>SFX Volume: <span id="volLbl">85%</span></label>
+        <input id="sfxVol" type="range" min="10" max="100" value="85" />
+      </div>
+      <button class="btn" id="btnSaveAudio" style="margin-top: 18px;">SAVE ROUTING</button>
+      <span id="routeStatus" class="status"></span>
+    </div>
+    <p class="tip">
+      <b>Want Discord buddies to hear your soundboard?</b> Install free <code>VB-Cable</code> or <code>VoiceMeeter</code> (<code>winget install VB-Audio.Voicemeeter</code>), then select its virtual input in <b>Secondary Output</b> above — every SFX pad plays simultaneously to both your Focusrite headphones and Discord!
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>2. Upload & Assign Custom Meme / Sound Clip</h2>
+    <div id="dropzone" class="dropzone">
+      Drop an <b>.mp3 / .wav / .ogg / .m4a</b> file here, or click to choose a file
+      <input type="file" id="fileInput" accept=".mp3,.wav,.ogg,.m4a,.webm,audio/*" style="display:none" />
+    </div>
+    <div class="row">
+      <div>
+        <label>Assign to SFX Pad</label>
+        <select id="selSlot"></select>
+      </div>
+      <div>
+        <label>Button Label</label>
+        <input type="text" id="inLabel" placeholder="e.g. BRUH" maxlength="14" />
+      </div>
+      <div>
+        <label>Subtitle</label>
+        <input type="text" id="inSub" placeholder="e.g. MEME SFX" maxlength="16" />
+      </div>
+      <button class="btn" id="btnUpload" style="margin-top: 18px;">UPLOAD & ASSIGN</button>
+      <span id="upStatus" class="status"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Current SFX Bank Pads (Live on Tablet)</h2>
+    <div id="padGrid" class="grid"></div>
+  </div>
+
+  <script>
+    let chosenFile = null;
+    const dz = document.getElementById("dropzone");
+    const fi = document.getElementById("fileInput");
+
+    dz.onclick = () => fi.click();
+    fi.onchange = () => { if (fi.files[0]) pickFile(fi.files[0]); };
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("over"); };
+    dz.ondragleave = () => dz.classList.remove("over");
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("over"); if (e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]); };
+
+    function pickFile(f) {
+      chosenFile = f;
+      dz.innerHTML = "Selected: <b>" + f.name + "</b> (" + Math.round(f.size / 1024) + " KB)";
+      const base = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").toUpperCase().slice(0, 14);
+      if (!document.getElementById("inLabel").value) document.getElementById("inLabel").value = base;
+    }
+
+    document.getElementById("sfxVol").oninput = function () {
+      document.getElementById("volLbl").textContent = this.value + "%";
+    };
+
+    async function loadAll() {
+      const [cfgRes, devRes] = await Promise.all([
+        fetch("/api/deck/buttons").then(r => r.json()),
+        fetch("/api/sounds/devices").then(r => r.json())
+      ]);
+      const pSel = document.getElementById("selPrimary");
+      const sSel = document.getElementById("selSecondary");
+      pSel.innerHTML = '<option value="">System Default</option>';
+      sSel.innerHTML = '<option value="">None (Headphones Only)</option>';
+      (devRes.devices || []).forEach(d => {
+        const o1 = new Option(d.name, d.name);
+        const o2 = new Option(d.name, d.name);
+        if (devRes.primary === d.name) o1.selected = true;
+        if (devRes.secondary === d.name) o2.selected = true;
+        pSel.add(o1); sSel.add(o2);
+      });
+      if (devRes.volume != null) {
+        const pct = Math.round(devRes.volume * 100);
+        document.getElementById("sfxVol").value = pct;
+        document.getElementById("volLbl").textContent = pct + "%";
+      }
+
+      const btns = (cfgRes.buttons || []).slice(18);
+      const slotSel = document.getElementById("selSlot");
+      const grid = document.getElementById("padGrid");
+      slotSel.innerHTML = "";
+      grid.innerHTML = "";
+      btns.forEach((b, idx) => {
+        if (b.file !== "__stop__") {
+          slotSel.add(new Option("Pad " + (idx + 1) + ": " + b.label, b.id));
+        }
+        const div = document.createElement("div");
+        div.className = "pad";
+        div.innerHTML =
+          '<div><div class="pad-title">' + b.label + '</div><div class="pad-sub">' + (b.sub || b.file || "") + '</div></div>' +
+          '<div class="pad-actions"><button class="btn secondary" data-play="' + b.id + '">TEST PLAY</button></div>';
+        div.querySelector("button").onclick = () => {
+          fetch("/api/deck/trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id }) });
+        };
+        grid.appendChild(div);
+      });
+    }
+
+    document.getElementById("btnSaveAudio").onclick = async () => {
+      const body = {
+        primary: document.getElementById("selPrimary").value,
+        secondary: document.getElementById("selSecondary").value,
+        volume: parseInt(document.getElementById("sfxVol").value, 10) / 100
+      };
+      await fetch("/api/sounds/routing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      document.getElementById("routeStatus").textContent = "Saved!";
+      setTimeout(() => document.getElementById("routeStatus").textContent = "", 2000);
+    };
+
+    document.getElementById("btnUpload").onclick = async () => {
+      if (!chosenFile) { alert("Pick or drop an audio file first!"); return; }
+      const fd = new FormData();
+      fd.append("file", chosenFile);
+      fd.append("slot_id", document.getElementById("selSlot").value);
+      fd.append("label", document.getElementById("inLabel").value || "CUSTOM SFX");
+      fd.append("sub", document.getElementById("inSub").value || "CUSTOM");
+      document.getElementById("upStatus").textContent = "Converting & syncing tablet...";
+      const res = await fetch("/api/sounds/upload", { method: "POST", body: fd }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById("upStatus").textContent = "Uploaded & live on tablet!";
+        document.getElementById("inLabel").value = "";
+        document.getElementById("inSub").value = "";
+        chosenFile = null;
+        dz.innerHTML = "Drop an <b>.mp3 / .wav / .ogg / .m4a</b> file here, or click to choose a file";
+        loadAll();
+      } else {
+        document.getElementById("upStatus").textContent = "Error: " + (res.detail || "failed");
+      }
+    };
+
+    loadAll();
+  </script>
+</body>
+</html>

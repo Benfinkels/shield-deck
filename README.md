@@ -30,3 +30,16 @@ Turn an old Android tablet (tested on a 2015 **NVIDIA Shield Tablet K1**, Androi
    .\start_deck.ps1
    ```
    Or register a Windows logon startup task so it runs silently in the background on every boot.
+
+## Soundboard Manager (`/sounds`)
+Open `http://127.0.0.1:8765/sounds` on Windows to drag-and-drop custom `.mp3`, `.wav`, `.ogg`, or `.m4a` clips (auto-converted via `ffmpeg`) onto any of the `SFX` bank pads and route playback to both headphones and an optional virtual microphone (e.g. VB-Cable / VoiceMeeter) for Discord.
+
+## Contributing Themes & Idle Animations
+Want to add a new animated theme or rotating idle screensaver? You can develop and preview right in any desktop browser at `http://127.0.0.1:8765` (resize viewport to `960×600` to match the tablet's 16:10 layout):
+- **Theme backdrops & idle scene art:** Drop `1920×1200` JPGs into `static/assets/`.
+- **Color palettes & styling:** Edit the `body.theme-*` CSS variable blocks and `.idle-*` classes in `static/deck.css`.
+- **Live Canvas animations:**
+  - `drawFx(t)` in `static/deck.js` renders the active theme's ambient background layer (runs at 30 fps @ `0.75×` resolution using pre-baked glow sprites so older tablets stay smooth).
+  - `drawGauge(t, energy)` renders the live audio-reactive monitor card (e.g. Analog VU needle, bouncing Soot Sprites, or Cyberpunk spectrum).
+  - `drawIdleScene(t, energy)` renders the full-screen rotating idle showcase scenes (`IDLE_SCENES`), driven by live audio `energy` (`0.0–1.0`).
+

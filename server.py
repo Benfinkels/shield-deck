@@ -26,12 +26,15 @@ import winsound
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+import numpy as np
 from PIL import Image
 import psutil
+import sounddevice as sd
+import wave
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -54,6 +57,75 @@ def load_deck_config() -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {"buttons": []}
+
+
+def save_deck_config(cfg: dict[str, Any]) -> None:
+    DECK_CFG_LOCAL.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def _list_sd_outputs() -> list[dict[str, Any]]:
+    out = []
+    try:
+        for i, d in enumerate(sd.query_devices()):
+            if d.get("max_output_channels", 0) > 0 and d.get("hostapi") == 0:
+                name = str(d.get("name", ""))
+                if name and "microsoft sound mapper" not in name.lower():
+                    out.append({"index": i, "name": name})
+    except Exception:
+        pass
+    return out
+
+
+def _find_sd_index(name: str) -> int | None:
+    if not name:
+        return None
+    low = name.lower()
+    for d in _list_sd_outputs():
+        if d["name"].lower() == low or low in d["name"].lower():
+            return d["index"]
+    return None
+
+
+def _play_wav_dual(wav_path: Path, cfg: dict[str, Any]) -> None:
+    """Play WAV simultaneously to primary headphones and optional secondary virtual mic device."""
+    routing = cfg.get("sfx_routing", {})
+    primary = routing.get("primary", "")
+    secondary = routing.get("secondary", "")
+    gain = max(0.05, min(1.5, float(routing.get("volume", 0.85))))
+
+    if not secondary and not primary and abs(gain - 1.0) < 0.05:
+        winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return
+
+    with wave.open(str(wav_path), "rb") as wf:
+        sr = wf.getframerate()
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if sw != 2:
+        winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return
+    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        arr = arr.reshape(-1, ch)
+    else:
+        arr = np.column_stack([arr, arr])
+    arr = np.clip(arr * gain, -1.0, 1.0)
+
+    targets: list[int | None] = [_find_sd_index(primary)]
+    sec_idx = _find_sd_index(secondary)
+    if sec_idx is not None and sec_idx != targets[0]:
+        targets.append(sec_idx)
+
+    def _stream_out(dev_idx: int | None):
+        try:
+            with sd.OutputStream(samplerate=sr, channels=2, dtype="float32", device=dev_idx) as st:
+                st.write(arr)
+        except Exception:
+            pass
+
+    for dev_idx in targets:
+        threading.Thread(target=_stream_out, args=(dev_idx,), daemon=True).start()
 
 
 def send_hotkey_combo(keys: list[str]) -> None:
@@ -199,11 +271,15 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
         fname = step.get("file", "")
         if fname == "__stop__":
             winsound.PlaySound(None, winsound.SND_PURGE)
+            try:
+                sd.stop()
+            except Exception:
+                pass
             return "Stopped SFX"
         p = Path(fname) if Path(fname).is_absolute() else (SOUNDS_DIR / fname)
         if not p.exists():
             return f"Missing {p.name}"
-        winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        _play_wav_dual(p, load_deck_config())
         return f"Playing {p.stem}"
     if stype == "lock_pc":
         user32.LockWorkStation()
@@ -618,6 +694,89 @@ async def api_command(body: dict[str, Any]):
         raise HTTPException(status_code=400, detail="Missing action")
     engine.enqueue(action, body)
     return {"ok": True}
+
+
+@app.get("/sounds")
+async def sounds_manager_page():
+    return FileResponse(STATIC_DIR / "sounds.html")
+
+
+@app.get("/api/sounds/devices")
+async def api_sounds_devices():
+    cfg = load_deck_config()
+    routing = cfg.get("sfx_routing", {})
+    return {
+        "devices": _list_sd_outputs(),
+        "primary": routing.get("primary", ""),
+        "secondary": routing.get("secondary", ""),
+        "volume": routing.get("volume", 0.85),
+    }
+
+
+@app.post("/api/sounds/routing")
+async def api_sounds_routing(body: dict[str, Any]):
+    cfg = load_deck_config()
+    cfg["sfx_routing"] = {
+        "primary": str(body.get("primary", "")),
+        "secondary": str(body.get("secondary", "")),
+        "volume": max(0.05, min(1.5, float(body.get("volume", 0.85)))),
+    }
+    save_deck_config(cfg)
+    return {"ok": True}
+
+
+@app.post("/api/sounds/upload")
+async def api_sounds_upload(
+    file: UploadFile = File(...),
+    slot_id: str = Form(...),
+    label: str = Form("CUSTOM SFX"),
+    sub: str = Form("CUSTOM"),
+):
+    SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
+    raw = await file.read()
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File empty or >20MB")
+
+    import re, shutil
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(file.filename or "clip").stem).strip("_")[:28] or "clip"
+    tmp_path = SOUNDS_DIR / f"_tmp_{int(time.time())}{Path(file.filename or '.mp3').suffix or '.mp3'}"
+    wav_name = f"custom_{safe_stem}.wav"
+    out_wav = SOUNDS_DIR / wav_name
+    tmp_path.write_bytes(raw)
+
+    try:
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [ffmpeg, "-y", "-i", str(tmp_path), "-ac", "2", "-ar", "44100", "-sample_fmt", "s16", str(out_wav)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc.returncode != 0 or not out_wav.exists():
+                raise HTTPException(status_code=400, detail="ffmpeg conversion failed")
+        elif tmp_path.suffix.lower() == ".wav":
+            tmp_path.replace(out_wav)
+        else:
+            raise HTTPException(status_code=400, detail="ffmpeg not found for non-WAV upload")
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+    cfg = load_deck_config()
+    updated = False
+    for b in cfg.get("buttons", []):
+        if b.get("id") == slot_id:
+            b["label"] = label.strip().upper()[:14] or "CUSTOM"
+            b["sub"] = sub.strip().upper()[:16] or "MEME SFX"
+            b["file"] = wav_name
+            updated = True
+            break
+    if not updated:
+        raise HTTPException(status_code=404, detail="SFX slot not found")
+    save_deck_config(cfg)
+    await api_reload_clients()
+    return {"ok": True, "file": wav_name}
 
 
 @app.get("/api/deck/buttons")
