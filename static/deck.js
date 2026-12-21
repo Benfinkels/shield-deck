@@ -61,7 +61,7 @@
     camera: "M9 4L7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z",
     home: "M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z",
     layers: "M12 2L2 7l10 5 10-5-10-5zm0 8.5L4.5 6.8 2 8l10 5 10-5-2.5-1.2L12 10.5zm0 4.5L4.5 11.3 2 12.5l10 5 10-5-2.5-1.2L12 15z",
-    play: "M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z",
+    play: "M3 5l9 7-9 7V5zM14 5h2.5v14H14V5zM18.5 5H21v14h-2.5V5z",
     next: "M16 6h2v12h-2zm-10 0l8.5 6L6 18V6z",
     mute: "M16.5 12a4.5 4.5 0 0 0-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73 4.27 3z",
     lock: "M18 10h-1V7a5 5 0 0 0-10 0v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-9-3a3 3 0 0 1 6 0v3H9V7z"
@@ -840,15 +840,6 @@
         });
         grid.appendChild(el);
       })(slice[i]);
-    }
-    if (window.LiveIdle) {
-      window.LiveIdle.updateData({
-        theme: currentTheme,
-        outputName: state.output_name || lastOutputLabel,
-        activeGame: (channelMap.game && channelMap.game.active) ? channelMap.game.sub : "STANDBY",
-        telemetry: tele,
-        peaks: { master: masterPeak, game: gamePeak, discord: discordPeak, mic: micPeak }
-      });
     }
     syncDeckButtonBadges();
   }

@@ -483,7 +483,7 @@
           var trk = (ac.track - 90) * Math.PI / 180;
           c.strokeStyle = ac.ground ? "rgba(251,191,36,0.6)" : "rgba(110,231,183,0.75)";
           c.lineWidth = 1.2; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + Math.cos(trk) * 10, by + Math.sin(trk) * 10); c.stroke();
-          if (fi < 4) { c.fillStyle = "#d1fae5"; c.font = "700 9px Consolas, monospace"; c.fillText(ac.callsign, bx + 6, by + 3); }
+          if (fi < 4 && !ac.ground) { c.fillStyle = "#d1fae5"; c.font = "700 9px Consolas, monospace"; c.fillText(ac.callsign, bx + 6, by + 3); }
         }
         c.fillStyle = "#34d399"; c.font = "800 13px Consolas, monospace";
         c.fillText(fl.airborne + " AIRBORNE  ·  " + fl.count + " IN RANGE", x2 + 16, topY + 286);
