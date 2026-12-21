@@ -181,7 +181,7 @@ class DiscordMicBridge:
 
     def _run(self) -> None:
         sr = 44100
-        block = 512  # ~11.6ms low latency
+        block = 1024  # ~23ms rock-solid zero-dropout buffer on Windows MME/DirectSound
         while not self._stop.is_set():
             in_idx, out_idx, out_name = self._find_devices()
             if in_idx is None or out_idx is None:
@@ -232,6 +232,7 @@ class DiscordMicBridge:
                 with sd.Stream(
                     samplerate=sr,
                     blocksize=block,
+                    latency="high",
                     dtype="float32",
                     channels=(in_ch, 2),
                     device=(in_idx, out_idx),
