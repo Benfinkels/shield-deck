@@ -58,10 +58,11 @@
           <span class="tele-item"><em class="tele-lbl">CPU</em> <b id="teleCpu">--%</b></span>
           <span class="ws-dot" id="wsDot" title="Hyperion Link"></span>
         </div>
-        <button id="btnCast" class="cast-btn">
-          <span class="cast-icon" id="castBtnIco">▶</span>
-          <span id="castBtnLbl">VIDEO</span>
-        </button>
+        <div class="mode-pills" id="modePills">
+          <button class="mode-pill active" data-mode="mixer">MIX</button>
+          <button class="mode-pill" data-mode="deck">DECK</button>
+          <button class="mode-pill" data-mode="video">VID</button>
+        </div>
       </div>
     </header>
 
@@ -126,6 +127,11 @@
       </aside>
     </main>
 
+    <!-- STREAM DECK 4x3 CUSTOM BUTTON GRID VIEW -->
+    <section id="deckView" class="deck-view hidden">
+      <div id="deckGrid" class="deck-grid"></div>
+    </section>
+
     <!-- WINDOW / VIDEO CAST VIEW (Split or Fullscreen) -->
     <section id="castView" class="cast-view hidden">
       <div id="castVideoPane" class="cast-video-pane">
@@ -185,6 +191,25 @@
       <div id="winList" class="win-list"></div>
     </div>
   </div>
+
+  <!-- LIVE CAMERA SNAPSHOT MODAL (e.g. Wyze Doorbell Peek) -->
+  <div id="snapModal" class="modal hidden">
+    <div class="modal-card snap-modal-card">
+      <div class="modal-head">
+        <span id="snapTitle">DOORBELL CAM</span>
+        <div class="modal-head-btns">
+          <button id="btnSnapRefresh" class="mini-btn accent-btn">REFRESH</button>
+          <button id="btnSnapClose" class="mini-btn danger">CLOSE</button>
+        </div>
+      </div>
+      <div class="snap-stage">
+        <img id="snapImg" class="snap-img" alt="Live Camera Snapshot" />
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST FEEDBACK PILL -->
+  <div id="deckToast" class="deck-toast hidden"></div>
 
   <script src="/static/deck.js"></script>
 </body>

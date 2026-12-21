@@ -1,0 +1,109 @@
+{
+  "sheldon_host": "",
+  "sheldon_port": 8123,
+  "buttons": [
+    {
+      "id": "gaming_mode",
+      "label": "GAMING MODE",
+      "sub": "DISCORD 100 · GAME 75",
+      "icon": "gamepad",
+      "type": "macro",
+      "steps": [
+        { "type": "audio_cmd", "action": "set_volume", "id": "discord", "volume": 1.0 },
+        { "type": "audio_cmd", "action": "set_volume", "id": "game", "volume": 0.75 }
+      ]
+    },
+    {
+      "id": "output_switch",
+      "label": "AUDIO OUTPUT",
+      "sub": "CYCLE DEVICE",
+      "icon": "speaker",
+      "type": "audio_cmd",
+      "action": "cycle_output"
+    },
+    {
+      "id": "instant_replay",
+      "label": "SAVE CLIP",
+      "sub": "ALT + F10",
+      "icon": "film",
+      "type": "hotkey",
+      "keys": ["alt", "f10"]
+    },
+    {
+      "id": "discord_mute",
+      "label": "DISCORD MUTE",
+      "sub": "TOGGLE VOICE",
+      "icon": "headset",
+      "type": "audio_cmd",
+      "action": "toggle_mute",
+      "id_target": "discord"
+    },
+    {
+      "id": "mic_mute",
+      "label": "MIC MUTE",
+      "sub": "CAPTURE",
+      "icon": "mic",
+      "type": "audio_cmd",
+      "action": "toggle_mute",
+      "id_target": "mic"
+    },
+    {
+      "id": "snip",
+      "label": "SCREENSHOT",
+      "sub": "WIN + SHIFT + S",
+      "icon": "camera",
+      "type": "hotkey",
+      "keys": ["win", "shift", "s"]
+    },
+    {
+      "id": "browser",
+      "label": "BROWSER",
+      "sub": "OPEN WEB",
+      "icon": "globe",
+      "type": "url",
+      "url": "https://www.youtube.com"
+    },
+    {
+      "id": "play_pause",
+      "label": "PLAY / PAUSE",
+      "sub": "MEDIA KEY",
+      "icon": "play",
+      "type": "audio_cmd",
+      "action": "media_key",
+      "key": "play_pause"
+    },
+    {
+      "id": "next_track",
+      "label": "NEXT TRACK",
+      "sub": "MEDIA KEY",
+      "icon": "next",
+      "type": "audio_cmd",
+      "action": "media_key",
+      "key": "next"
+    },
+    {
+      "id": "master_mute",
+      "label": "MUTE ALL",
+      "sub": "MASTER AUDIO",
+      "icon": "mute",
+      "type": "audio_cmd",
+      "action": "toggle_mute",
+      "id_target": "master"
+    },
+    {
+      "id": "cycle_game",
+      "label": "CYCLE GAME",
+      "sub": "NEXT AUDIO APP",
+      "icon": "layers",
+      "type": "audio_cmd",
+      "action": "cycle_game"
+    },
+    {
+      "id": "lock_pc",
+      "label": "LOCK PC",
+      "sub": "SLEEP / LOCK",
+      "icon": "lock",
+      "type": "lock_pc"
+    }
+  ]
+}

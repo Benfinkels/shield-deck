@@ -13,10 +13,13 @@ from ctypes import wintypes
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,95 @@ import psutil
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 AUDIO_WORKER = BASE_DIR / "audio_worker.py"
+DECK_CFG_LOCAL = BASE_DIR / "deck_buttons.json"
+DECK_CFG_EXAMPLE = BASE_DIR / "deck_buttons.example.json"
+
+VK_MAP = {
+    "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
+    "esc": 0x1B, "tab": 0x09, "enter": 0x0D, "space": 0x20,
+    "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74, "f6": 0x75,
+    "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
+}
+
+
+def load_deck_config() -> dict[str, Any]:
+    path = DECK_CFG_LOCAL if DECK_CFG_LOCAL.exists() else DECK_CFG_EXAMPLE
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"buttons": []}
+
+
+def send_hotkey_combo(keys: list[str]) -> None:
+    vks: list[int] = []
+    for k in keys:
+        lk = str(k).lower().strip()
+        if lk in VK_MAP:
+            vks.append(VK_MAP[lk])
+        elif len(lk) == 1:
+            vks.append(ord(lk.upper()))
+    if not vks:
+        return
+    KEYEVENTF_KEYUP = 0x0002
+    for vk in vks:
+        user32.keybd_event(vk, 0, 0, 0)
+    time.sleep(0.04)
+    for vk in reversed(vks):
+        user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+
+
+def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
+    stype = step.get("type", "")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if stype == "audio_cmd":
+        act = step.get("action", "")
+        payload = {k: v for k, v in step.items() if k not in ("type", "action", "id_target")}
+        if "id_target" in step:
+            payload["id"] = step["id_target"]
+        bridge.enqueue(act, payload)
+        return f"Audio: {act}"
+    if stype == "hotkey":
+        send_hotkey_combo(step.get("keys", []))
+        return "Sent " + "+".join(step.get("keys", [])).upper()
+    if stype == "launch":
+        target = step.get("path", "")
+        if target and Path(target).exists():
+            os.startfile(target)
+            return f"Opened {Path(target).stem}"
+        return "App not found"
+    if stype == "script":
+        target = step.get("path", "")
+        if not target or not Path(target).exists():
+            return "Script not found"
+        ext = Path(target).suffix.lower()
+        if ext == ".ps1":
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", target],
+                creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        elif ext == ".py":
+            subprocess.Popen(
+                [sys.executable, target],
+                creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            os.startfile(target)
+        return f"Ran {Path(target).name}"
+    if stype == "url":
+        url = step.get("url", "")
+        if url:
+            webbrowser.open(url)
+            return "Opened in browser"
+        return "Missing URL"
+    if stype == "lock_pc":
+        user32.LockWorkStation()
+        return "Workstation locked"
+    if stype == "macro":
+        msgs = [run_deck_step(sub, bridge) for sub in step.get("steps", [])]
+        return " · ".join(msgs[:3]) or "Macro complete"
+    if stype == "snapshot":
+        return "Opening live camera"
+    return "Unknown action"
 
 DISCORD_PROCS = {"discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"}
 
@@ -79,7 +171,7 @@ class AudioBridge:
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._proc_lock = threading.Lock()
-        self._telemetry: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu_temp": None, "gpu_util": None}
+        self._telemetry: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu_temp": None, "gpu_util": None, "sheldon_online": None}
         self._state: dict[str, Any] = {
             "ts": 0.0,
             "channels": [],
@@ -178,7 +270,20 @@ class AudioBridge:
                         gpu_util = int(first[1].strip())
             except Exception:
                 pass
-            self._telemetry = {"cpu": cpu, "ram": ram, "gpu_temp": gpu_temp, "gpu_util": gpu_util}
+            sheldon_online = None
+            cfg = load_deck_config()
+            sh_host = cfg.get("sheldon_host", "")
+            sh_port = int(cfg.get("sheldon_port", 8123) or 8123)
+            if sh_host:
+                try:
+                    with socket.create_connection((sh_host, sh_port), timeout=0.35):
+                        sheldon_online = True
+                except Exception:
+                    sheldon_online = False
+            self._telemetry = {
+                "cpu": cpu, "ram": ram, "gpu_temp": gpu_temp, "gpu_util": gpu_util,
+                "sheldon_online": sheldon_online,
+            }
             self._stop.wait(2.5)
 
     def _run_adb_tunnel(self) -> None:
@@ -419,6 +524,41 @@ async def api_command(body: dict[str, Any]):
         raise HTTPException(status_code=400, detail="Missing action")
     engine.enqueue(action, body)
     return {"ok": True}
+
+
+@app.get("/api/deck/buttons")
+async def api_deck_buttons():
+    cfg = load_deck_config()
+    return {"buttons": cfg.get("buttons", [])}
+
+
+@app.post("/api/deck/trigger")
+async def api_deck_trigger(body: dict[str, Any]):
+    btn_id = str(body.get("id", ""))
+    cfg = load_deck_config()
+    btn = next((b for b in cfg.get("buttons", []) if b.get("id") == btn_id), None)
+    if not btn:
+        raise HTTPException(status_code=404, detail="Button not found")
+    msg = await asyncio.to_thread(run_deck_step, btn, engine)
+    return {"ok": True, "id": btn_id, "message": msg, "type": btn.get("type")}
+
+
+@app.get("/api/deck/snapshot/{btn_id}")
+async def api_deck_snapshot(btn_id: str):
+    cfg = load_deck_config()
+    btn = next((b for b in cfg.get("buttons", []) if b.get("id") == btn_id and b.get("type") == "snapshot"), None)
+    if not btn or not btn.get("url"):
+        raise HTTPException(status_code=404, detail="Snapshot button not found")
+
+    def _fetch() -> bytes:
+        with urllib.request.urlopen(btn["url"], timeout=3.5) as resp:
+            return resp.read()
+
+    try:
+        data = await asyncio.to_thread(_fetch)
+        return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Camera unreachable: {exc}")
 
 
 @app.get("/api/windows")

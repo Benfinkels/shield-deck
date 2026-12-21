@@ -23,12 +23,39 @@
   var castHwnd = null;
   var castFull = false;
   var castActive = false;
+  var currentMode = "mixer"; // "mixer" | "deck" | "video"
+  var deckButtons = [];
+  var lastOutputLabel = "SPEAKERS";
+  var sheldonOnline = null;
+  var activeSnapBtn = null;
+  var snapTimer = null;
+  var toastTimer = null;
   var castMode = "window"; // "window" or "youtube"
   var castCrop = "yt"; // "yt" | "theater" | "chromeless" | "none"
   var castFill = true;
   var castOverlayTimer = null;
   var castLoopActive = false;
   var castFramePending = false;
+
+  var ICON_PATHS = {
+    gamepad: "M6 9h4v2H8v2H6v-2H4V9h2zm11 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm-2.5-2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM5.5 6h13A4.5 4.5 0 0 1 23 10.5l-1 5.5a3 3 0 0 1-5.2 1.5L15 15.5H9l-1.8 2A3 3 0 0 1 2 16l-1-5.5A4.5 4.5 0 0 1 5.5 6z",
+    speaker: "M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z",
+    film: "M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z",
+    headset: "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z",
+    mic: "M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z",
+    sparkles: "M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2zm7 13l1.1 2.9L23 19l-2.9 1.1L19 23l-1.1-2.9L15 19l2.9-1.1L19 15z",
+    globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15.6 15.6 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4H4.3zm.8 2h3a15.6 15.6 0 0 0 1.4 3.6A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.4-3.6A15.6 15.6 0 0 0 8.1 8zm3.9 12c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6A15.6 15.6 0 0 0 16 16h3a8 8 0 0 1-4.4 3.6zM16.3 14a16.5 16.5 0 0 0 0-4h3.4a8 8 0 0 1 0 4h-3.4z",
+    terminal: "M4 5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H4zm2.5 4.2l3.8 2.8-3.8 2.8V13l1.6-1-1.6-1V9.2zM12 14h5v1.6h-5V14z",
+    cpu: "M9 2v2H7a3 3 0 0 0-3 3v2H2v2h2v2H2v2h2v2a3 3 0 0 0 3 3h2v2h2v-2h2v2h2v-2h2a3 3 0 0 0 3-3v-2h2v-2h-2v-2h2V9h-2V7a3 3 0 0 0-3-3h-2V2h-2v2h-2V2H9zm-1 6h8v8H8V8z",
+    power: "M11 3h2v10h-2V3zm4.8 2.4l-1.4 1.4A6 6 0 1 1 9.6 6.8L8.2 5.4A8 8 0 1 0 15.8 5.4z",
+    camera: "M9 4L7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z",
+    home: "M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z",
+    layers: "M12 2L2 7l10 5 10-5-10-5zm0 8.5L4.5 6.8 2 8l10 5 10-5-2.5-1.2L12 10.5zm0 4.5L4.5 11.3 2 12.5l10 5 10-5-2.5-1.2L12 15z",
+    play: "M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z",
+    next: "M16 6h2v12h-2zm-10 0l8.5 6L6 18V6z",
+    mute: "M16.5 12a4.5 4.5 0 0 0-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73 4.27 3z",
+    lock: "M18 10h-1V7a5 5 0 0 0-10 0v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-9-3a3 3 0 0 1 6 0v3H9V7z"
+  };
 
   // Animation state
   var masterPeak = 0;
@@ -366,13 +393,24 @@
       sendCommand({ action: "toggle_mute", id: "master" });
     });
     document.getElementById("padThrowVideo").addEventListener("click", openWindowPicker);
-    document.getElementById("btnCast").addEventListener("click", function () {
-      if (castActive) {
-        stopCast();
-      } else {
-        openWindowPicker();
-      }
-    });
+
+    // 3-way Mode Switcher (MIX / DECK / VID)
+    var mPills = document.querySelectorAll(".mode-pill");
+    for (var mp = 0; mp < mPills.length; mp++) {
+      mPills[mp].addEventListener("click", function () {
+        var mode = this.getAttribute("data-mode");
+        if (mode === "video") {
+          if (castActive) setMode("video");
+          else openWindowPicker();
+        } else {
+          setMode(mode);
+        }
+      });
+    }
+
+    // Live Snapshot Camera Modal controls
+    document.getElementById("btnSnapClose").addEventListener("click", closeSnapshot);
+    document.getElementById("btnSnapRefresh").addEventListener("click", refreshSnapshot);
 
     // Window Picker & Video Deck Controls
     document.getElementById("btnCloseModal").addEventListener("click", function () {
@@ -585,12 +623,139 @@
     toggleCastView(false);
   }
 
+  function setMode(mode) {
+    currentMode = mode;
+    if (mode !== "video") {
+      castLoopActive = false;
+      castFramePending = false;
+    } else if (castHwnd && castMode === "window") {
+      castLoopActive = true;
+      pumpCastFrame();
+    }
+    document.getElementById("mixerView").style.display = mode === "mixer" ? "flex" : "none";
+    document.getElementById("deckView").classList.toggle("hidden", mode !== "deck");
+    document.getElementById("castView").classList.toggle("hidden", mode !== "video");
+    var pills = document.querySelectorAll(".mode-pill");
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].classList.toggle("active", pills[i].getAttribute("data-mode") === mode);
+    }
+  }
+
+  function showToast(msg) {
+    var el = document.getElementById("deckToast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 2200);
+  }
+
+  function loadDeckButtons() {
+    fetch("/api/deck/buttons")
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        deckButtons = data.buttons || [];
+        renderDeckGrid();
+      })
+      .catch(function () {});
+  }
+
+  function renderDeckGrid() {
+    var grid = document.getElementById("deckGrid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    for (var i = 0; i < deckButtons.length; i++) {
+      (function (btn) {
+        var el = document.createElement("button");
+        el.className = "deck-key";
+        el.id = "dkey-" + btn.id;
+        var path = ICON_PATHS[btn.icon] || ICON_PATHS.sparkles;
+        el.innerHTML =
+          '<span class="deck-key-dot"></span>' +
+          '<svg class="deck-key-svg" viewBox="0 0 24 24"><path d="' + path + '"/></svg>' +
+          '<span class="deck-key-lbl">' + escapeHtml(btn.label || btn.id) + "</span>" +
+          '<span class="deck-key-sub" id="dsub-' + btn.id + '">' + escapeHtml(btn.sub || "") + "</span>";
+        el.addEventListener("click", function () {
+          triggerDeckButton(btn, el);
+        });
+        grid.appendChild(el);
+      })(deckButtons[i]);
+    }
+    syncDeckButtonBadges();
+  }
+
+  function syncDeckButtonBadges() {
+    for (var i = 0; i < deckButtons.length; i++) {
+      var b = deckButtons[i];
+      var el = document.getElementById("dkey-" + b.id);
+      var sub = document.getElementById("dsub-" + b.id);
+      if (!el || !sub) continue;
+
+      el.classList.remove("state-alert", "state-online", "state-sleep");
+      if (b.id === "discord_mute" && channelMap.discord) {
+        el.classList.toggle("state-alert", !!channelMap.discord.muted);
+        sub.textContent = channelMap.discord.muted ? "MUTED" : (channelMap.discord.active ? "VOICE LIVE" : "STANDBY");
+      } else if (b.id === "mic_mute" && channelMap.mic) {
+        el.classList.toggle("state-alert", !!channelMap.mic.muted);
+        sub.textContent = channelMap.mic.muted ? "MUTED" : "LIVE INPUT";
+      } else if (b.id === "master_mute" && channelMap.master) {
+        el.classList.toggle("state-alert", !!channelMap.master.muted);
+        sub.textContent = channelMap.master.muted ? "SILENCED" : lastOutputLabel;
+      } else if (b.id === "output_switch") {
+        sub.textContent = lastOutputLabel;
+      } else if (b.id === "wake_sheldon" && sheldonOnline !== null) {
+        el.classList.add(sheldonOnline ? "state-online" : "state-sleep");
+        sub.textContent = sheldonOnline ? "SHELDON ONLINE" : "ASLEEP · TAP WAKE";
+      }
+    }
+  }
+
+  function triggerDeckButton(btn, el) {
+    el.classList.add("firing");
+    setTimeout(function () { el.classList.remove("firing"); }, 220);
+
+    if (btn.type === "snapshot") {
+      openSnapshot(btn);
+      return;
+    }
+
+    fetch("/api/deck/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: btn.id })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        showToast((btn.label || "ACTION") + " — " + (res.message || "DONE"));
+      })
+      .catch(function () {
+        showToast("FAILED TO TRIGGER " + (btn.label || btn.id));
+      });
+  }
+
+  function openSnapshot(btn) {
+    activeSnapBtn = btn;
+    document.getElementById("snapTitle").textContent = btn.label || "CAMERA PEEK";
+    document.getElementById("snapModal").classList.remove("hidden");
+    refreshSnapshot();
+    clearInterval(snapTimer);
+    snapTimer = setInterval(refreshSnapshot, 3500);
+  }
+
+  function refreshSnapshot() {
+    if (!activeSnapBtn) return;
+    document.getElementById("snapImg").src = "/api/deck/snapshot/" + encodeURIComponent(activeSnapBtn.id) + "?t=" + Date.now();
+  }
+
+  function closeSnapshot() {
+    activeSnapBtn = null;
+    clearInterval(snapTimer);
+    document.getElementById("snapModal").classList.add("hidden");
+    document.getElementById("snapImg").removeAttribute("src");
+  }
+
   function toggleCastView(show) {
     castActive = !!show;
-    document.getElementById("mixerView").style.display = show ? "none" : "flex";
-    document.getElementById("castView").classList.toggle("hidden", !show);
-    document.getElementById("castBtnIco").textContent = show ? "☰" : "▶";
-    document.getElementById("castBtnLbl").textContent = show ? "MIXER" : "VIDEO";
+    setMode(show ? "video" : "mixer");
   }
 
   function escapeHtml(str) {
@@ -707,11 +872,16 @@
 
     if (state.output_name) {
       document.getElementById("outputName").textContent = state.output_name.toUpperCase();
+      lastOutputLabel = (channelMap.master && channelMap.master.sub) ? channelMap.master.sub : state.output_name.slice(0, 14).toUpperCase();
     }
 
     var tele = state.telemetry || {};
     document.getElementById("teleCpu").textContent = (tele.cpu != null ? tele.cpu : "--") + "%";
     document.getElementById("teleGpu").textContent = tele.gpu_temp != null ? tele.gpu_temp + "°C" : "--°";
+    if (tele.sheldon_online !== undefined) {
+      sheldonOnline = tele.sheldon_online;
+    }
+    syncDeckButtonBadges();
 
     var sess = state.sessions || [];
     var rail = document.getElementById("sessionRail");
@@ -1101,7 +1271,9 @@
 
   // ==================== INIT ====================
   buildFaders();
+  loadDeckButtons();
   setTheme(currentTheme);
+  setMode("mixer");
   updateClock();
   setInterval(updateClock, 500);
   resizeCanvases();

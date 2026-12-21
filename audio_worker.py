@@ -18,8 +18,78 @@ import warnings
 from typing import Any
 
 import comtypes
-from ctypes import POINTER, cast
+from ctypes import POINTER, cast, HRESULT, c_wchar_p, c_int
+from comtypes import GUID, IUnknown, COMMETHOD
 from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume, IAudioMeterInformation, ISimpleAudioVolume
+
+# Perceptual logarithmic audio taper for per-app WASAPI sliders (ISimpleAudioVolume is linear).
+# pos^1.8 makes 50% feel genuinely half as loud and makes small adjustments clearly audible.
+PER_APP_TAPER = 1.8
+
+
+def _pos_to_linear(pos: float) -> float:
+    p = max(0.0, min(1.0, float(pos)))
+    return p ** PER_APP_TAPER
+
+
+def _linear_to_pos(lin: float) -> float:
+    v = max(0.0, min(1.0, float(lin)))
+    return v ** (1.0 / PER_APP_TAPER)
+
+
+class IPolicyConfig(IUnknown):
+    _iid_ = GUID("{f8679f50-850a-41cf-9c72-430f290290c8}")
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetMixFormat"),
+        COMMETHOD([], HRESULT, "GetDeviceFormat"),
+        COMMETHOD([], HRESULT, "ResetDeviceFormat"),
+        COMMETHOD([], HRESULT, "SetDeviceFormat"),
+        COMMETHOD([], HRESULT, "GetProcessingPeriod"),
+        COMMETHOD([], HRESULT, "SetProcessingPeriod"),
+        COMMETHOD([], HRESULT, "GetShareMode"),
+        COMMETHOD([], HRESULT, "SetShareMode"),
+        COMMETHOD([], HRESULT, "GetPropertyValue"),
+        COMMETHOD([], HRESULT, "SetPropertyValue"),
+        COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], c_wchar_p, "wszDeviceId"), (["in"], c_int, "eRole")),
+        COMMETHOD([], HRESULT, "SetEndpointVisibility"),
+    ]
+
+
+CLSID_PolicyConfigClient = GUID("{870af99c-171d-4f9e-af0d-e63df40c2bc9}")
+
+
+def _cycle_default_playback() -> str | None:
+    """Switch Windows default playback device to the next active render endpoint."""
+    try:
+        render_devs = []
+        for d in AudioUtilities.GetAllDevices():
+            if not d:
+                continue
+            st = str(getattr(d, "state", "")).lower()
+            df = str(getattr(d, "data_flow", "")).lower()
+            if "active" in st and ("render" in df or df == "0" or "output" in df):
+                render_devs.append(d)
+        if not render_devs:
+            # Fallback: filter active devices that look like playback endpoints (exclude mics/inputs)
+            for d in AudioUtilities.GetAllDevices():
+                if d and "active" in str(getattr(d, "state", "")).lower():
+                    fn = (d.FriendlyName or "").lower()
+                    if not any(k in fn for k in ("microphone", "mic", "analogue 1", "line in", "input", "broadcast")):
+                        render_devs.append(d)
+        if len(render_devs) < 2:
+            return None
+        cur = AudioUtilities.GetSpeakers()
+        cur_id = getattr(cur, "id", None)
+        ids = [d.id for d in render_devs]
+        idx = (ids.index(cur_id) + 1) % len(render_devs) if cur_id in ids else 0
+        nxt = render_devs[idx]
+        pc = comtypes.CoCreateInstance(CLSID_PolicyConfigClient, interface=IPolicyConfig)
+        for role in (0, 1, 2):  # Console, Multimedia, Communications
+            pc.SetDefaultEndpoint(nxt.id, role)
+        return nxt.FriendlyName or "Switched Output"
+    except Exception as exc:
+        _log_debug(f"CYCLE_OUTPUT_ERR: {exc}")
+        return None
 
 warnings.filterwarnings("ignore", category=UserWarning, module="pycaw")
 
@@ -186,13 +256,14 @@ def _split_buckets(sessions: list[dict[str, Any]]):
     return discord, media, others
 
 
-def _set_group_volume(group: list[dict[str, Any]], val: float) -> None:
-    v = max(0.0, min(1.0, float(val)))
+def _set_group_volume(group: list[dict[str, Any]], pos: float) -> None:
+    p = max(0.0, min(1.0, float(pos)))
+    lin = _pos_to_linear(p)
     for s in group:
-        s["volume"] = v
+        s["volume"] = lin
         for sv in s["volumes"]:
             try:
-                sv.SetMasterVolume(v, None)
+                sv.SetMasterVolume(lin, None)
             except Exception:
                 pass
 
@@ -332,6 +403,11 @@ def main() -> None:
                         selected_game = procs[(procs.index(selected_game) + 1) % len(procs)] if selected_game in procs else procs[1]
                         _log_debug(f"CMD cycle_game -> {selected_game}")
                         game_s = pick_game(other_s)
+                    elif action == "cycle_output":
+                        switched = _cycle_default_playback()
+                        _log_debug(f"CMD cycle_output -> {switched}")
+                        spk_vol, spk_meter, spk_name, mic_vol, mic_meter, mic_name = _get_endpoint_handles()
+                        last_ep = now
                     elif action == "media_key":
                         k = payload.get("key")
                         if k == "play_pause":
@@ -354,18 +430,18 @@ def main() -> None:
                 pass
 
             d_act = len(discord_s) > 0
-            d_vol = discord_s[0]["volume"] if d_act else 1.0
+            d_vol = _linear_to_pos(discord_s[0]["volume"]) if d_act else 1.0
             d_mute = discord_s[0]["muted"] if d_act else False
             d_peak = max((s["peak"] for s in discord_s), default=0.0)
 
             g_act = len(game_s) > 0
-            g_vol = game_s[0]["volume"] if g_act else 1.0
+            g_vol = _linear_to_pos(game_s[0]["volume"]) if g_act else 1.0
             g_mute = game_s[0]["muted"] if g_act else False
             g_peak = game_s[0]["peak"] if g_act else 0.0
             g_sub = _clean_proc_label(game_s[0]["proc"]) if g_act else "STANDBY"
 
             med_act = len(media_s) > 0
-            med_vol = max((s["volume"] for s in media_s), default=1.0)
+            med_vol = _linear_to_pos(max((s["volume"] for s in media_s), default=1.0))
             med_mute = all(s["muted"] for s in media_s) if med_act else False
             med_peak = max((s["peak"] for s in media_s), default=0.0)
             med_sub = _clean_proc_label(max(media_s, key=lambda s: s["peak"])["proc"]) if med_act else "WEB / MUSIC"
