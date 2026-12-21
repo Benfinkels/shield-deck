@@ -613,7 +613,7 @@ async def ws_endpoint(ws: WebSocket):
     async def sender():
         while True:
             await ws.send_text(json.dumps(engine.snapshot()))
-            await asyncio.sleep(0.045)
+            await asyncio.sleep(0.065)
 
     async def receiver():
         while True:

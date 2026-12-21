@@ -356,7 +356,8 @@ def main() -> None:
             if any(c.get("action") == "__quit__" for c in cmds):
                 break
 
-            if (now - last_sess) > 2.0 or cmds:
+            # Only refresh full Windows session list every 2.5s (or if empty), NEVER on every drag tick!
+            if (now - last_sess) > 2.5 or not sessions:
                 sessions = _collect_sessions()
                 last_sess = now
                 cur_procs = {s["proc"] for s in sessions}

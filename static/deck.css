@@ -211,11 +211,8 @@ body.theme-nixie .std-clock { display: none; }
   font-weight: 600;
   color: #fff2c6;
   text-shadow:
-    0 0 3px #ffffff,
-    0 0 8px #ffb142,
-    0 0 16px #ff6e00,
-    0 0 28px rgba(255, 78, 0, 0.95);
-  animation: nixieFlicker 4.2s infinite;
+    0 0 6px #ffb142,
+    0 0 16px #ff6e00;
 }
 
 .nixie-tube.small .ghost,
@@ -474,12 +471,10 @@ body.theme-cyberpunk .clock-sec {
   height: 34px;
   fill: var(--accent);
   margin-bottom: 8px;
-  filter: drop-shadow(0 0 8px var(--accent-glow));
 }
 
 .deck-key.state-alert .deck-key-svg {
   fill: #ff7b7b;
-  filter: drop-shadow(0 0 10px rgba(255, 48, 48, 0.85));
 }
 
 .deck-key-lbl {
@@ -681,32 +676,35 @@ body.theme-cyberpunk .clock-sec {
   position: absolute;
   left: 2px;
   right: 2px;
+  top: 2px;
   bottom: 2px;
-  height: 50%;
   border-radius: 7px;
   background: linear-gradient(0deg, var(--accent), var(--accent2));
-  box-shadow: 0 0 12px var(--accent-glow);
-  opacity: 0.85;
+  opacity: 0.88;
+  transform-origin: bottom center;
+  transform: scaleY(0.5);
+  will-change: transform;
   pointer-events: none;
 }
 
 .channel-strip.is-muted .fader-fill {
   background: rgba(255, 59, 48, 0.45);
-  box-shadow: none;
 }
 
-/* Tactile Hardware Fader Cap */
+/* Tactile Hardware Fader Cap (pure GPU translate3d) */
 .fader-knob {
   position: absolute;
   left: 50%;
-  bottom: 50%;
+  top: 0;
   width: 54px;
   height: 30px;
-  transform: translate(-50%, 50%);
+  margin-left: -27px;
+  margin-top: -15px;
   border-radius: 7px;
   background: linear-gradient(180deg, var(--knob-top) 0%, var(--knob-mid) 48%, var(--knob-bot) 100%);
   border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 6px 14px rgba(0,0,0,0.75), inset 0 1px 1px rgba(255,255,255,0.4);
+  box-shadow: 0 4px 10px rgba(0,0,0,0.65);
+  will-change: transform;
   pointer-events: none;
   display: flex;
   align-items: center;
@@ -719,10 +717,9 @@ body.theme-cyberpunk .clock-sec {
   height: 3px;
   border-radius: 2px;
   background: var(--knob-line);
-  box-shadow: 0 0 8px var(--accent-glow);
 }
 
-/* Live Audio Peak VU Bar */
+/* Live Audio Peak VU Bar (pure GPU scaleY / translateY) */
 .vu-column {
   width: 10px;
   margin-left: 16px;
@@ -737,23 +734,25 @@ body.theme-cyberpunk .clock-sec {
   position: absolute;
   left: 1px;
   right: 1px;
+  top: 1px;
   bottom: 1px;
-  height: 0%;
   border-radius: 4px;
   background: linear-gradient(0deg, var(--vu-low) 0%, var(--vu-mid) 68%, var(--vu-high) 100%);
-  box-shadow: 0 0 10px var(--accent-glow);
-  transition: height 0.04s linear;
+  transform-origin: bottom center;
+  transform: scaleY(0);
+  will-change: transform;
 }
 
 .vu-peak-cap {
   position: absolute;
   left: 1px;
   right: 1px;
-  bottom: 0%;
+  top: 0;
   height: 3px;
   background: #ffffff;
   border-radius: 2px;
   opacity: 0.85;
+  will-change: transform;
 }
 
 /* Mute Button */
@@ -853,12 +852,10 @@ body.theme-cyberpunk .clock-sec {
   height: 24px;
   fill: var(--accent);
   margin-bottom: 6px;
-  filter: drop-shadow(0 0 6px var(--accent-glow));
 }
 
 .action-pad.alert .pad-svg {
   fill: #ff7b7b;
-  filter: drop-shadow(0 0 8px rgba(255, 48, 48, 0.85));
 }
 
 .media-btns {
@@ -1114,10 +1111,12 @@ body.theme-cyberpunk .clock-sec {
 
 .mini-slider-fill {
   position: absolute;
-  top: 0; bottom: 0; left: 0;
-  width: 50%;
+  top: 0; bottom: 0; left: 0; right: 0;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  opacity: 0.85;
+  opacity: 0.88;
+  transform-origin: left center;
+  transform: scaleX(0.5);
+  will-change: transform;
 }
 
 /* ==================== FOOTER ==================== */

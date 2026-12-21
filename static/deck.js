@@ -16,8 +16,11 @@
   ];
 
   var channelMap = {};
+  var channelDom = {}; // Cached DOM refs + rail heights (zero layout queries during touchmove!)
+  var lastVis = {};    // Dirty-check cache so we skip redundant DOM writes
   var peakHolds = {};
   var draggingChannels = {}; // id -> { lastSent, vol }
+  var activeDragCount = 0;
   var ws = null;
   var wsConnected = false;
   var castHwnd = null;
@@ -168,22 +171,45 @@
       mini.appendChild(mrow);
     }
 
+    cacheChannelDom();
     bindFaderTouch();
     bindButtons();
     renderAllChannels();
   }
 
-  // ==================== MULTI-TOUCH FADER ENGINE ====================
-  function calcVerticalVolume(railEl, clientY) {
-    var rect = railEl.getBoundingClientRect();
-    if (rect.height <= 0) return 0.5;
+  function cacheChannelDom() {
+    for (var i = 0; i < CHANNELS.length; i++) {
+      var id = CHANNELS[i].id;
+      var rail = document.getElementById("rail-" + id);
+      var vuCol = rail ? rail.parentNode.querySelector(".vu-column") : null;
+      channelDom[id] = {
+        strip: document.getElementById("strip-" + id),
+        sub: document.getElementById("sub-" + id),
+        pct: document.getElementById("pct-" + id),
+        rail: rail,
+        railH: rail ? rail.clientHeight : 280,
+        vuH: vuCol ? vuCol.clientHeight : 280,
+        fill: document.getElementById("fill-" + id),
+        knob: document.getElementById("knob-" + id),
+        mute: document.getElementById("mute-" + id),
+        vu: document.getElementById("vu-" + id),
+        vup: document.getElementById("vup-" + id),
+        mpct: document.getElementById("mpct-" + id),
+        mfill: document.getElementById("mfill-" + id),
+        mmute: document.getElementById("mmute-" + id)
+      };
+    }
+  }
+
+  // ==================== MULTI-TOUCH FADER ENGINE (ZERO-LAYOUT-FLUSH) ====================
+  function calcVerticalFromRect(rect, clientY) {
+    if (!rect || rect.height <= 0) return 0.5;
     var pct = 1.0 - (clientY - rect.top) / rect.height;
     return Math.max(0, Math.min(1, pct));
   }
 
-  function calcHorizontalVolume(trackEl, clientX) {
-    var rect = trackEl.getBoundingClientRect();
-    if (rect.width <= 0) return 0.5;
+  function calcHorizontalFromRect(rect, clientX) {
+    if (!rect || rect.width <= 0) return 0.5;
     var pct = (clientX - rect.left) / rect.width;
     return Math.max(0, Math.min(1, pct));
   }
@@ -199,7 +225,7 @@
 
     var now = Date.now();
     var drag = draggingChannels[id] || { lastSent: 0 };
-    if (forceSend || now - drag.lastSent >= 35) {
+    if (forceSend || now - drag.lastSent >= 45) {
       drag.lastSent = now;
       sendCommand({ action: "set_volume", id: id, volume: Number(vol.toFixed(3)) });
     }
@@ -208,7 +234,7 @@
   }
 
   function bindFaderTouch() {
-    var activeTouches = {}; // touchId -> { chId, mode, el }
+    var activeTouches = {}; // touchId -> { chId, mode, rect, strip }
 
     // Vertical Fader Stages
     var stages = document.querySelectorAll(".fader-stage");
@@ -222,27 +248,35 @@
           e.preventDefault();
           e.stopPropagation();
           strip.classList.add("dragging");
+          var rect = rail.getBoundingClientRect();
+          if (channelDom[chId] && rect.height > 20) channelDom[chId].railH = rect.height;
           for (var j = 0; j < e.changedTouches.length; j++) {
             var t = e.changedTouches[j];
-            activeTouches[t.identifier] = { chId: chId, mode: "v", el: rail, strip: strip };
-            applyLocalVolume(chId, calcVerticalVolume(rail, t.clientY), true);
+            activeTouches[t.identifier] = { chId: chId, mode: "v", rect: rect, strip: strip };
+            activeDragCount++;
+            applyLocalVolume(chId, calcVerticalFromRect(rect, t.clientY), true);
           }
         }, { passive: false });
 
         // Mouse fallback for desktop preview/testing
         var mouseDown = false;
+        var mouseRect = null;
         stage.addEventListener("mousedown", function (e) {
           mouseDown = true;
+          mouseRect = rail.getBoundingClientRect();
+          if (channelDom[chId] && mouseRect.height > 20) channelDom[chId].railH = mouseRect.height;
           strip.classList.add("dragging");
-          applyLocalVolume(chId, calcVerticalVolume(rail, e.clientY), true);
+          activeDragCount++;
+          applyLocalVolume(chId, calcVerticalFromRect(mouseRect, e.clientY), true);
         });
         window.addEventListener("mousemove", function (e) {
           if (!mouseDown) return;
-          applyLocalVolume(chId, calcVerticalVolume(rail, e.clientY), false);
+          applyLocalVolume(chId, calcVerticalFromRect(mouseRect, e.clientY), false);
         });
         window.addEventListener("mouseup", function () {
           if (!mouseDown) return;
           mouseDown = false;
+          activeDragCount = Math.max(0, activeDragCount - 1);
           strip.classList.remove("dragging");
           var d = draggingChannels[chId];
           if (d) applyLocalVolume(chId, d.vol, true);
@@ -259,25 +293,31 @@
         track.addEventListener("touchstart", function (e) {
           e.preventDefault();
           e.stopPropagation();
+          var rect = track.getBoundingClientRect();
           for (var j = 0; j < e.changedTouches.length; j++) {
             var t = e.changedTouches[j];
-            activeTouches[t.identifier] = { chId: chId, mode: "h", el: track, strip: null };
-            applyLocalVolume(chId, calcHorizontalVolume(track, t.clientX), true);
+            activeTouches[t.identifier] = { chId: chId, mode: "h", rect: rect, strip: null };
+            activeDragCount++;
+            applyLocalVolume(chId, calcHorizontalFromRect(rect, t.clientX), true);
           }
         }, { passive: false });
 
         var md = false;
+        var mRect = null;
         track.addEventListener("mousedown", function (e) {
           md = true;
-          applyLocalVolume(chId, calcHorizontalVolume(track, e.clientX), true);
+          mRect = track.getBoundingClientRect();
+          activeDragCount++;
+          applyLocalVolume(chId, calcHorizontalFromRect(mRect, e.clientX), true);
         });
         window.addEventListener("mousemove", function (e) {
           if (!md) return;
-          applyLocalVolume(chId, calcHorizontalVolume(track, e.clientX), false);
+          applyLocalVolume(chId, calcHorizontalFromRect(mRect, e.clientX), false);
         });
         window.addEventListener("mouseup", function () {
           if (!md) return;
           md = false;
+          activeDragCount = Math.max(0, activeDragCount - 1);
           var d = draggingChannels[chId];
           if (d) applyLocalVolume(chId, d.vol, true);
           delete draggingChannels[chId];
@@ -293,8 +333,8 @@
         if (!info) continue;
         handled = true;
         var v = info.mode === "v"
-          ? calcVerticalVolume(info.el, t.clientY)
-          : calcHorizontalVolume(info.el, t.clientX);
+          ? calcVerticalFromRect(info.rect, t.clientY)
+          : calcHorizontalFromRect(info.rect, t.clientX);
         applyLocalVolume(info.chId, v, false);
       }
       if (handled) e.preventDefault();
@@ -305,6 +345,7 @@
         var t = e.changedTouches[j];
         var info = activeTouches[t.identifier];
         if (!info) continue;
+        activeDragCount = Math.max(0, activeDragCount - 1);
         if (info.strip) info.strip.classList.remove("dragging");
         var d = draggingChannels[info.chId];
         if (d) applyLocalVolume(info.chId, d.vol, true);
@@ -778,29 +819,44 @@
   }
 
   function updateChannelVisual(ch) {
+    var dom = channelDom[ch.id];
+    if (!dom || !dom.strip) return;
+
     var pct = Math.round(ch.volume * 100);
-    var strip = document.getElementById("strip-" + ch.id);
-    if (!strip) return;
+    var vol = ch.volume;
+    var muted = !!ch.muted;
+    var active = !!ch.active;
+    var sub = ch.sub || "";
+    var prev = lastVis[ch.id] || {};
 
-    strip.classList.toggle("is-muted", !!ch.muted);
-    strip.classList.toggle("standby", !ch.active);
+    if (prev.muted !== muted) {
+      dom.strip.classList.toggle("is-muted", muted);
+      if (dom.mute) dom.mute.textContent = muted ? "MUTED" : "MUTE";
+      if (dom.mmute) {
+        dom.mmute.classList.toggle("muted", muted);
+        dom.mmute.textContent = muted ? "MUTED" : "MUTE";
+      }
+    }
+    if (prev.active !== active) {
+      dom.strip.classList.toggle("standby", !active);
+    }
+    if (prev.sub !== sub && dom.sub) {
+      dom.sub.textContent = sub;
+    }
+    if (prev.pct !== pct || prev.muted !== muted) {
+      var txt = muted ? "MUTE" : pct + "%";
+      if (dom.pct) dom.pct.textContent = txt;
+      if (dom.mpct) dom.mpct.textContent = txt;
+      if (dom.fill) dom.fill.style.transform = "scaleY(" + vol.toFixed(3) + ")";
+      if (dom.knob) {
+        var rh = dom.railH || 280;
+        var yPx = ((1.0 - vol) * rh).toFixed(1);
+        dom.knob.style.transform = "translate3d(0," + yPx + "px,0)";
+      }
+      if (dom.mfill) dom.mfill.style.transform = "scaleX(" + vol.toFixed(3) + ")";
+    }
 
-    var subEl = document.getElementById("sub-" + ch.id);
-    if (subEl) subEl.textContent = ch.sub || "";
-
-    var pctEl = document.getElementById("pct-" + ch.id);
-    if (pctEl) pctEl.textContent = ch.muted ? "MUTE" : pct + "%";
-
-    var fillEl = document.getElementById("fill-" + ch.id);
-    if (fillEl) fillEl.style.height = pct + "%";
-
-    var knobEl = document.getElementById("knob-" + ch.id);
-    if (knobEl) knobEl.style.bottom = pct + "%";
-
-    var muteBtn = document.getElementById("mute-" + ch.id);
-    if (muteBtn) muteBtn.textContent = ch.muted ? "MUTED" : "MUTE";
-
-    // Live VU column + peak hold
+    // Live VU column + peak hold (pure GPU transform, only when mixer visible)
     var pk = Math.min(1, Math.max(0, ch.peak || 0));
     var now = Date.now();
     var hold = peakHolds[ch.id] || { val: 0, ts: 0 };
@@ -808,25 +864,24 @@
       hold.val = pk;
       hold.ts = now;
     } else if (now - hold.ts > 450) {
-      hold.val = Math.max(pk, hold.val - 0.03);
+      hold.val = Math.max(pk, hold.val - 0.035);
     }
     peakHolds[ch.id] = hold;
 
-    var vuEl = document.getElementById("vu-" + ch.id);
-    if (vuEl) vuEl.style.height = Math.round(pk * 100) + "%";
-    var vupEl = document.getElementById("vup-" + ch.id);
-    if (vupEl) vupEl.style.bottom = Math.round(hold.val * 96) + "%";
-
-    // Mini slider & mini mute sync
-    var mpct = document.getElementById("mpct-" + ch.id);
-    if (mpct) mpct.textContent = ch.muted ? "MUTE" : pct + "%";
-    var mfill = document.getElementById("mfill-" + ch.id);
-    if (mfill) mfill.style.width = pct + "%";
-    var mmute = document.getElementById("mmute-" + ch.id);
-    if (mmute) {
-      mmute.classList.toggle("muted", !!ch.muted);
-      mmute.textContent = ch.muted ? "MUTED" : "MUTE";
+    var pkQ = Math.round(pk * 100);
+    var hdQ = Math.round(hold.val * 100);
+    if (currentMode === "mixer") {
+      if (prev.pkQ !== pkQ && dom.vu) {
+        dom.vu.style.transform = "scaleY(" + (pkQ / 100).toFixed(2) + ")";
+      }
+      if (prev.hdQ !== hdQ && dom.vup) {
+        var vh = dom.vuH || 280;
+        var capY = ((1.0 - hdQ / 100) * (vh - 4)).toFixed(1);
+        dom.vup.style.transform = "translate3d(0," + capY + "px,0)";
+      }
     }
+
+    lastVis[ch.id] = { muted: muted, active: active, sub: sub, pct: pct, pkQ: pkQ, hdQ: hdQ };
   }
 
   function renderAllChannels() {
@@ -945,166 +1000,162 @@
       days[now.getDay()] + " • " + months[now.getMonth()] + " " + now.getDate();
   }
 
-  // ==================== 60FPS ANIMATED CANVAS ENGINE ====================
+  // ==================== OPTIMIZED 30FPS SPRITE-BASED CANVAS ENGINE ====================
   var fxCanvas = document.getElementById("fxCanvas");
   var fxCtx = fxCanvas.getContext("2d");
   var gCanvas = document.getElementById("gaugeCanvas");
   var gCtx = gCanvas.getContext("2d");
+  var fxW = 960;
+  var fxH = 600;
+  var lastFxFrame = 0;
+
+  // Pre-bake tiny radial glow sprites ONCE at startup (eliminates 45+ createRadialGradient calls/frame!)
+  function makeGlowSprite(size, inner, mid, outer) {
+    var c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    var ctx = c.getContext("2d");
+    var r = size * 0.5;
+    var g = ctx.createRadialGradient(r, r, 0.5, r, r, r);
+    g.addColorStop(0, inner);
+    g.addColorStop(0.45, mid);
+    g.addColorStop(1, outer);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  var sprWarm = makeGlowSprite(32, "rgba(255,248,195,0.95)", "rgba(246,200,95,0.4)", "rgba(246,200,95,0)");
+  var sprMint = makeGlowSprite(32, "rgba(215,255,238,0.9)", "rgba(110,231,183,0.38)", "rgba(110,231,183,0)");
+  var sprAmber = makeGlowSprite(24, "rgba(255,205,120,0.85)", "rgba(255,120,25,0.32)", "rgba(255,100,15,0)");
+  var sprLantern = makeGlowSprite(96, "rgba(255,215,115,0.65)", "rgba(255,175,55,0.22)", "rgba(255,160,40,0)");
+  var sprCloud = makeGlowSprite(64, "rgba(195,228,238,0.32)", "rgba(195,228,238,0.12)", "rgba(195,228,238,0)");
 
   function resizeCanvases() {
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    fxCanvas.width = Math.floor(window.innerWidth * dpr);
-    fxCanvas.height = Math.floor(window.innerHeight * dpr);
-    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Ambient FX at 0.75x CSS res = 4x less pixel fillrate on Tegra K1 while soft glows look identical!
+    var fxScale = 0.75;
+    fxW = window.innerWidth;
+    fxH = window.innerHeight;
+    fxCanvas.width = Math.floor(fxW * fxScale);
+    fxCanvas.height = Math.floor(fxH * fxScale);
+    fxCtx.setTransform(fxScale, 0, 0, fxScale, 0, 0);
 
     var gr = gCanvas.getBoundingClientRect();
     if (gr.width > 0 && gr.height > 0) {
-      gCanvas.width = Math.floor(gr.width * dpr);
-      gCanvas.height = Math.floor(gr.height * dpr);
-      gCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      gCanvas.width = Math.floor(gr.width);
+      gCanvas.height = Math.floor(gr.height);
+      gCtx.setTransform(1, 0, 0, 1, 0, 0);
     }
+
+    // Re-measure rail heights cleanly on resize
+    for (var i = 0; i < CHANNELS.length; i++) {
+      var id = CHANNELS[i].id;
+      var dom = channelDom[id];
+      if (dom && dom.rail && dom.rail.clientHeight > 20) {
+        dom.railH = dom.rail.clientHeight;
+        var vuCol = dom.rail.parentNode.querySelector(".vu-column");
+        if (vuCol && vuCol.clientHeight > 20) dom.vuH = vuCol.clientHeight;
+      }
+      delete lastVis[id];
+    }
+    renderAllChannels();
   }
 
   function drawFx(t) {
-    var w = window.innerWidth;
-    var h = window.innerHeight;
+    requestAnimationFrame(drawFx);
+
+    // Pause ambient canvas while dragging faders so touch tracking gets 100% of Tegra K1 @ 60fps!
+    if (activeDragCount > 0 || currentMode === "video") return;
+    // Steady 30fps cap (33ms) prevents frame pacing jitter & thermal throttling on Tegra K1
+    if (t - lastFxFrame < 33) return;
+    lastFxFrame = t;
+
+    var w = fxW;
+    var h = fxH;
     fxCtx.clearRect(0, 0, w, h);
 
-    // Push live energy into wave history (idle gentle breathing + live audio peak)
     var breath = 0.08 + 0.05 * Math.sin(t * 0.0022) + 0.03 * Math.sin(t * 0.0053);
     var energy = Math.max(breath, masterPeak * 0.95 + discordPeak * 0.3 + gamePeak * 0.35);
     waveHistory.push(energy);
-    if (waveHistory.length > 96) waveHistory.shift();
+    if (waveHistory.length > 72) waveHistory.shift();
 
     if (currentTheme === "nixie") {
-      // Warm vacuum-tube underglow breathing along top & bottom vents
-      var glow = 0.22 + energy * 0.35 + 0.05 * Math.sin(t * 0.004);
-      var topGrad = fxCtx.createLinearGradient(0, 0, 0, 140);
-      topGrad.addColorStop(0, "rgba(255, 110, 20, " + glow.toFixed(3) + ")");
-      topGrad.addColorStop(1, "rgba(255, 110, 20, 0)");
-      fxCtx.fillStyle = topGrad;
-      fxCtx.fillRect(0, 0, w, 140);
+      // Soft amber vent glow strips (cheap solid fillRect with breathing alpha)
+      var glow = 0.16 + energy * 0.25 + 0.04 * Math.sin(t * 0.004);
+      fxCtx.fillStyle = "rgba(255, 110, 20, " + glow.toFixed(3) + ")";
+      fxCtx.fillRect(0, 0, w, 16);
+      fxCtx.fillRect(0, h - 14, w, 14);
 
-      var botGrad = fxCtx.createLinearGradient(0, h - 130, 0, h);
-      botGrad.addColorStop(0, "rgba(255, 100, 15, 0)");
-      botGrad.addColorStop(1, "rgba(255, 100, 15, " + (glow * 0.85).toFixed(3) + ")");
-      fxCtx.fillStyle = botGrad;
-      fxCtx.fillRect(0, h - 130, w, 130);
-
-      // Rising incandescent ember dust motes
-      for (var i = 0; i < motes.length; i++) {
+      // Rising incandescent ember motes via pre-baked sprite
+      for (var i = 0; i < 18; i++) {
         var m = motes[i];
-        m.y += m.vy * (1 + energy * 2.2);
+        m.y += m.vy * (1.4 + energy * 2.2);
         if (m.y < -0.02) { m.y = 1.02; m.x = Math.random(); }
         var mx = m.x * w + Math.sin(t * 0.001 + m.phase) * 14;
         var my = m.y * h;
-        var a = 0.18 + 0.28 * (0.5 + 0.5 * Math.sin(t * 0.003 + m.phase));
-        fxCtx.beginPath();
-        fxCtx.arc(mx, my, m.r, 0, Math.PI * 2);
-        fxCtx.fillStyle = "rgba(255, 185, 100, " + a.toFixed(3) + ")";
-        fxCtx.fill();
+        var sz = m.r * 7;
+        fxCtx.globalAlpha = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 0.003 + m.phase));
+        fxCtx.drawImage(sprAmber, mx - sz * 0.5, my - sz * 0.5, sz, sz);
       }
+      fxCtx.globalAlpha = 1;
     } else if (currentTheme === "ghibli") {
-      // Soft drifting twilight clouds
+      // Drifting painted clouds via pre-baked sprite
       for (var c = 0; c < clouds.length; c++) {
         var cl = clouds[c];
-        cl.x += cl.speed;
+        cl.x += cl.speed * 1.6;
         if (cl.x > 1.2) cl.x = -0.25;
-        var cx = cl.x * w;
-        var cy = cl.y * h;
-        var cg = fxCtx.createRadialGradient(cx, cy, 4, cx, cy, cl.w * w * 0.5);
-        cg.addColorStop(0, "rgba(195, 228, 238, " + cl.alpha.toFixed(3) + ")");
-        cg.addColorStop(1, "rgba(195, 228, 238, 0)");
-        fxCtx.fillStyle = cg;
-        fxCtx.beginPath();
-        fxCtx.ellipse(cx, cy, cl.w * w * 0.5, cl.h * h, 0, 0, Math.PI * 2);
-        fxCtx.fill();
+        fxCtx.globalAlpha = cl.alpha * 2.4;
+        fxCtx.drawImage(sprCloud, (cl.x - cl.w * 0.5) * w, (cl.y - cl.h) * h, cl.w * w, cl.h * h * 2.2);
       }
 
-      // Warm flickering lantern halos at bottom-left & bottom-right corners
-      var lFlicker = 0.24 + 0.08 * Math.sin(t * 0.007) + 0.05 * Math.sin(t * 0.019) + energy * 0.18;
-      var corners = [[w * 0.06, h * 0.87], [w * 0.94, h * 0.87]];
-      for (var lc = 0; lc < corners.length; lc++) {
-        var lg = fxCtx.createRadialGradient(corners[lc][0], corners[lc][1], 5, corners[lc][0], corners[lc][1], 145);
-        lg.addColorStop(0, "rgba(255, 215, 110, " + lFlicker.toFixed(3) + ")");
-        lg.addColorStop(1, "rgba(255, 170, 50, 0)");
-        fxCtx.fillStyle = lg;
-        fxCtx.beginPath();
-        fxCtx.arc(corners[lc][0], corners[lc][1], 145, 0, Math.PI * 2);
-        fxCtx.fill();
-      }
+      // Warm flickering corner lantern halos via pre-baked sprite
+      fxCtx.globalAlpha = 0.55 + 0.16 * Math.sin(t * 0.007) + 0.08 * Math.sin(t * 0.019) + energy * 0.25;
+      fxCtx.drawImage(sprLantern, w * 0.06 - 125, h * 0.87 - 125, 250, 250);
+      fxCtx.drawImage(sprLantern, w * 0.94 - 125, h * 0.87 - 125, 250, 250);
 
-      // Audio-reactive glowing golden & mint fireflies
-      for (var f = 0; f < fireflies.length; f++) {
+      // Glowing golden & mint fireflies via pre-baked sprites (zero gradients!)
+      for (var f = 0; f < 24; f++) {
         var ff = fireflies[f];
-        ff.x += ff.vx + Math.sin(t * 0.0008 + ff.phase) * 0.00018;
-        ff.y += ff.vy * (1 + energy * 2.5);
+        ff.x += (ff.vx + Math.sin(t * 0.0008 + ff.phase) * 0.00018) * 1.5;
+        ff.y += ff.vy * (1.5 + energy * 2.4);
         if (ff.x < -0.02) ff.x = 1.02;
         if (ff.x > 1.02) ff.x = -0.02;
         if (ff.y < 0.05) { ff.y = 0.94; ff.x = Math.random(); }
         if (ff.y > 0.96) ff.y = 0.08;
 
-        var pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 0.0028 * ff.speed + ff.phase));
-        var rad = ff.r * (1 + energy * 0.9);
-        var fx = ff.x * w;
-        var fy = ff.y * h;
-        var fg = fxCtx.createRadialGradient(fx, fy, 0.5, fx, fy, rad * 4.2);
-        if (ff.warm) {
-          fg.addColorStop(0, "rgba(255, 245, 185, " + (pulse * 0.95).toFixed(3) + ")");
-          fg.addColorStop(0.4, "rgba(246, 200, 95, " + (pulse * 0.45).toFixed(3) + ")");
-          fg.addColorStop(1, "rgba(246, 200, 95, 0)");
-        } else {
-          fg.addColorStop(0, "rgba(210, 255, 235, " + (pulse * 0.9).toFixed(3) + ")");
-          fg.addColorStop(0.4, "rgba(110, 231, 183, " + (pulse * 0.4).toFixed(3) + ")");
-          fg.addColorStop(1, "rgba(110, 231, 183, 0)");
-        }
-        fxCtx.fillStyle = fg;
-        fxCtx.beginPath();
-        fxCtx.arc(fx, fy, rad * 4.2, 0, Math.PI * 2);
-        fxCtx.fill();
+        fxCtx.globalAlpha = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 0.0028 * ff.speed + ff.phase));
+        var fsz = ff.r * (6.5 + energy * 5);
+        fxCtx.drawImage(ff.warm ? sprWarm : sprMint, ff.x * w - fsz * 0.5, ff.y * h - fsz * 0.5, fsz, fsz);
       }
+      fxCtx.globalAlpha = 1;
     } else if (currentTheme === "cyberpunk") {
-      // Subtle scanning cyber line
-      var scanY = ((t * 0.045) % (h + 120)) - 60;
-      var sg = fxCtx.createLinearGradient(0, scanY - 40, 0, scanY + 40);
-      sg.addColorStop(0, "rgba(0, 240, 255, 0)");
-      sg.addColorStop(0.5, "rgba(0, 240, 255, " + (0.06 + energy * 0.08).toFixed(3) + ")");
-      sg.addColorStop(1, "rgba(0, 240, 255, 0)");
-      fxCtx.fillStyle = sg;
-      fxCtx.fillRect(0, scanY - 40, w, 80);
-
-      // Sleek perimeter fiber-optic tracer streaks (aligned to inner armor bevel)
+      // Lightweight perimeter fiber-optic tracer streaks
       var pad = 16;
-      for (var p = 0; p < packets.length; p++) {
+      fxCtx.lineWidth = 2.2;
+      for (var p = 0; p < 12; p++) {
         var pk = packets[p];
-        pk.t = (pk.t + pk.speed * (1 + energy * 1.6)) % 1;
+        pk.t = (pk.t + pk.speed * (1.5 + energy * 1.5)) % 1;
         var px = 0, py = 0, tx = 0, ty = 0;
-        var tail = 28;
+        var tail = 26;
         if (pk.edge === 0) { px = pad + pk.t * (w - pad * 2); py = pad; tx = px - tail; ty = py; }
         else if (pk.edge === 1) { px = w - pad; py = pad + pk.t * (h - pad * 2); tx = px; ty = py - tail; }
         else if (pk.edge === 2) { px = w - pad - pk.t * (w - pad * 2); py = h - pad; tx = px + tail; ty = py; }
         else { px = pad; py = h - pad - pk.t * (h - pad * 2); tx = px; ty = py + tail; }
 
-        var col = pk.magenta ? "255, 42, 133" : "0, 240, 255";
-        var lg2 = fxCtx.createLinearGradient(tx, ty, px, py);
-        lg2.addColorStop(0, "rgba(" + col + ", 0)");
-        lg2.addColorStop(1, "rgba(" + col + ", 0.85)");
-        fxCtx.strokeStyle = lg2;
-        fxCtx.lineWidth = 2.2;
+        fxCtx.strokeStyle = pk.magenta ? "rgba(255, 42, 133, 0.78)" : "rgba(0, 240, 255, 0.78)";
         fxCtx.beginPath();
         fxCtx.moveTo(tx, ty);
         fxCtx.lineTo(px, py);
         fxCtx.stroke();
 
-        fxCtx.fillStyle = "rgba(255, 255, 255, 0.9)";
-        fxCtx.beginPath();
-        fxCtx.arc(px, py, 2.0, 0, Math.PI * 2);
-        fxCtx.fill();
+        fxCtx.fillStyle = "#ffffff";
+        fxCtx.fillRect(px - 1.5, py - 1.5, 3, 3);
       }
     }
 
-    drawGauge(t, energy);
-    requestAnimationFrame(drawFx);
+    if (currentMode === "mixer") {
+      drawGauge(t, energy);
+    }
   }
 
   // ==================== SIDEBAR LIVE ANIMATED GAUGE ====================
@@ -1140,18 +1191,21 @@
         gCtx.stroke();
       }
 
-      // Animated Master Needle
+      // Animated Master Needle (zero shadowBlur for fast Tegra K1 rendering)
       var needleVal = Math.min(1, Math.max(0.05, masterPeak * 1.15 + 0.04 * Math.sin(t * 0.005)));
       var nAng = Math.PI + 0.35 + needleVal * (Math.PI - 0.7);
-      gCtx.strokeStyle = "#ffd694";
-      gCtx.shadowColor = "#ff7b1c";
-      gCtx.shadowBlur = 8;
-      gCtx.lineWidth = 2.5;
+      gCtx.strokeStyle = "rgba(255, 123, 28, 0.38)";
+      gCtx.lineWidth = 6;
       gCtx.beginPath();
       gCtx.moveTo(cx, cy);
       gCtx.lineTo(cx + Math.cos(nAng) * (rad - 6), cy + Math.sin(nAng) * (rad - 6));
       gCtx.stroke();
-      gCtx.shadowBlur = 0;
+      gCtx.strokeStyle = "#ffd694";
+      gCtx.lineWidth = 2.2;
+      gCtx.beginPath();
+      gCtx.moveTo(cx, cy);
+      gCtx.lineTo(cx + Math.cos(nAng) * (rad - 6), cy + Math.sin(nAng) * (rad - 6));
+      gCtx.stroke();
 
       // Secondary Mic Ghost Needle
       var mVal = Math.min(1, Math.max(0.03, micPeak * 1.1));
@@ -1191,19 +1245,13 @@
         gCtx.stroke();
       }
 
-      // Cute bouncing Soot-Sprites (Susuwatari) + glowing spirit orbs reacting to audio!
+      // Cute bouncing Soot-Sprites (Susuwatari) via pre-baked glow sprite (zero per-frame gradients!)
       for (var o = 0; o < 5; o++) {
         var ox = gw * (0.14 + o * 0.18);
         var oy = gh * 0.52 + Math.sin(t * 0.0035 + o * 1.4) * (9 + energy * 18);
         var orad = 5 + energy * 4.5;
-        var og = gCtx.createRadialGradient(ox, oy, 1, ox, oy, orad * 2.8);
-        og.addColorStop(0, "rgba(255, 248, 200, 0.7)");
-        og.addColorStop(0.5, "rgba(246, 201, 103, 0.28)");
-        og.addColorStop(1, "rgba(246, 201, 103, 0)");
-        gCtx.fillStyle = og;
-        gCtx.beginPath();
-        gCtx.arc(ox, oy, orad * 2.8, 0, Math.PI * 2);
-        gCtx.fill();
+        var gsz = orad * 5.2;
+        gCtx.drawImage(sprWarm, ox - gsz * 0.5, oy - gsz * 0.5, gsz, gsz);
 
         // Fuzzy dark soot-sprite body + two blinking white eyes
         gCtx.fillStyle = "#161a24";
