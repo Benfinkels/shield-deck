@@ -1077,11 +1077,11 @@ body.theme-cyberpunk .clock-sec {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 1.2px;
-  padding: 7px 18px;
-  min-width: 60px;
+  letter-spacing: 1px;
+  padding: 6px 12px;
+  min-width: 44px;
   border-radius: 8px;
   cursor: pointer;
 }
@@ -1099,6 +1099,19 @@ body.theme-cyberpunk .clock-sec {
   align-content: space-between;
   min-height: 0;
 }
+
+@keyframes deckSlideL {
+  from { opacity: 0.45; transform: translate3d(20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes deckSlideR {
+  from { opacity: 0.45; transform: translate3d(-20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.deck-grid.slide-left { animation: deckSlideL 0.16s ease-out; }
+.deck-grid.slide-right { animation: deckSlideR 0.16s ease-out; }
 
 .deck-key {
   width: 31.8%;

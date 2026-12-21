@@ -90,13 +90,14 @@
           <canvas id="gaugeCanvas" class="gauge-canvas"></canvas>
         </div>
 
-        <!-- Integrated 3x3 (9-Button) Stream Deck with Bank 1/2 Switcher -->
-        <div class="panel-card deck-panel-card">
+        <!-- Integrated 3x3 (9-Button) Stream Deck with Swipeable B1/B2/B3 Banks -->
+        <div class="panel-card deck-panel-card" id="deckPanelCard">
           <div class="card-head deck-card-head">
             <span class="card-title">STREAM DECK</span>
             <div class="bank-pills" id="bankPills">
               <button class="bank-pill active" data-bank="0">B1</button>
               <button class="bank-pill" data-bank="1">B2</button>
+              <button class="bank-pill" data-bank="2">B3</button>
             </div>
           </div>
           <div id="deckGrid" class="deck-grid"></div>

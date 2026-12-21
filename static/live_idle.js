@@ -621,15 +621,19 @@
     }
   }
 
-  function enter(manual) {
-    if (active) return;
+  function enter(manual, targetScene) {
+    if (active) {
+      if (typeof targetScene === "number") setScene(targetScene);
+      return;
+    }
     active = true;
     var el = document.getElementById("idleShowcase");
     if (el) el.classList.remove("hidden");
     resize();
     lastFrameT = 0;
     var cur = scenes[sceneIdx];
-    if (manual) setScene(0);
+    if (typeof targetScene === "number") setScene(targetScene);
+    else if (manual) setScene(0);
     else if (cur && cur.onEnter) cur.onEnter();
     pollFeeds();
     clearInterval(pollTimer);

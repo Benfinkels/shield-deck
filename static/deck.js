@@ -40,8 +40,9 @@
   var deckButtons = [];
   var sfxButtons = [];
   var sfxVolume = 0.42;
-  var currentBank = 0; // 0 = B1 (0..8), 1 = B2 (9..17)
+  var currentBank = 0; // 0 = B1, 1 = B2, 2 = B3...
   var BANK_SIZE = 9;
+  var lastDeckSwipeTs = 0;
   var lastOutputLabel = "SPEAKERS";
   var sheldonOnline = null;
   var discordBridgeActive = false;
@@ -539,17 +540,38 @@
       }
     });
 
-    // Stream Deck Bank 1 / Bank 2 switcher
-    var bPills = document.querySelectorAll(".bank-pill");
-    for (var bp = 0; bp < bPills.length; bp++) {
-      bPills[bp].addEventListener("click", function () {
-        currentBank = parseInt(this.getAttribute("data-bank"), 10) || 0;
-        for (var j = 0; j < bPills.length; j++) {
-          bPills[j].classList.toggle("active", j === currentBank);
+    // Stream Deck swipe target (swipe left/right directly on buttons to switch B1 / B2 / B3!)
+    (function bindDeckSwipe() {
+      var card = document.getElementById("deckPanelCard");
+      if (!card) return;
+      var sx = 0, sy = 0, swiping = false;
+      function finishSwipe(endX, endY) {
+        if (!swiping) return;
+        swiping = false;
+        var dx = endX - sx;
+        var dy = endY - sy;
+        if (Math.abs(dx) > 38 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          lastDeckSwipeTs = Date.now();
+          stepBank(dx < 0 ? 1 : -1);
         }
-        renderDeckGrid();
+      }
+      card.addEventListener("touchstart", function (e) {
+        if (e.touches.length !== 1) return;
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+        swiping = true;
+      }, { passive: true });
+      card.addEventListener("touchend", function (e) {
+        if (!e.changedTouches.length) return;
+        finishSwipe(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }, { passive: true });
+      card.addEventListener("mousedown", function (e) {
+        sx = e.clientX; sy = e.clientY; swiping = true;
       });
-    }
+      window.addEventListener("mouseup", function (e) {
+        finishSwipe(e.clientX, e.clientY);
+      });
+    })();
 
     // Live Snapshot Camera Modal controls
     document.getElementById("btnSnapClose").addEventListener("click", closeSnapshot);
@@ -596,7 +618,7 @@
       if (e.touches.length !== 1) return;
       if (Object.keys(draggingChannels).length > 0) return;
       var target = e.target;
-      if (target && target.closest && (target.closest(".fader-stage") || target.closest(".mini-slider-track") || target.closest("#sfxVolTrack") || target.closest(".modal"))) {
+      if (target && target.closest && (target.closest(".fader-stage") || target.closest(".mini-slider-track") || target.closest("#sfxVolTrack") || target.closest(".deck-panel-card") || target.closest(".modal"))) {
         return;
       }
       swipeActive = true;
@@ -823,7 +845,9 @@
           else deckButtons.push(all[i]);
         }
         var bankWrap = document.getElementById("bankPills");
-        if (bankWrap) bankWrap.style.display = deckButtons.length > BANK_SIZE ? "flex" : "none";
+        if (bankWrap) bankWrap.style.display = getTotalBanks() > 1 ? "flex" : "none";
+        if (currentBank >= getTotalBanks()) currentBank = 0;
+        renderBankPills();
         renderDeckGrid();
         renderSfxFullGrid();
       })
@@ -862,9 +886,51 @@
     }
   }
 
-  function renderDeckGrid() {
+  function getTotalBanks() {
+    return Math.max(1, Math.ceil(deckButtons.length / BANK_SIZE));
+  }
+
+  function renderBankPills() {
+    var wrap = document.getElementById("bankPills");
+    if (!wrap) return;
+    var total = getTotalBanks();
+    wrap.innerHTML = "";
+    for (var i = 0; i < total; i++) {
+      (function (idx) {
+        var btn = document.createElement("button");
+        btn.className = "bank-pill" + (idx === currentBank ? " active" : "");
+        btn.setAttribute("data-bank", String(idx));
+        btn.textContent = "B" + (idx + 1);
+        btn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          setBank(idx, idx > currentBank ? 1 : -1);
+        });
+        wrap.appendChild(btn);
+      })(i);
+    }
+  }
+
+  function setBank(idx, slideDir) {
+    var total = getTotalBanks();
+    if (total <= 1) return;
+    var next = (idx + total) % total;
+    if (next === currentBank) return;
+    currentBank = next;
+    var pills = document.querySelectorAll("#bankPills .bank-pill");
+    for (var j = 0; j < pills.length; j++) {
+      pills[j].classList.toggle("active", j === currentBank);
+    }
+    renderDeckGrid(slideDir);
+  }
+
+  function stepBank(dir) {
+    setBank(currentBank + dir, dir);
+  }
+
+  function renderDeckGrid(slideDir) {
     var grid = document.getElementById("deckGrid");
     if (!grid) return;
+    grid.classList.remove("slide-left", "slide-right");
     grid.innerHTML = "";
     var start = currentBank * BANK_SIZE;
     var slice = deckButtons.slice(start, start + BANK_SIZE);
@@ -880,10 +946,15 @@
           '<span class="deck-key-lbl">' + escapeHtml(btn.label || btn.id) + "</span>" +
           '<span class="deck-key-sub" id="dsub-' + btn.id + '">' + escapeHtml(btn.sub || "") + "</span>";
         el.addEventListener("click", function () {
+          if (Date.now() - lastDeckSwipeTs < 340) return;
           triggerDeckButton(btn, el);
         });
         grid.appendChild(el);
       })(slice[i]);
+    }
+    if (slideDir) {
+      void grid.offsetWidth;
+      grid.classList.add(slideDir > 0 ? "slide-left" : "slide-right");
     }
     syncDeckButtonBadges();
   }
@@ -940,7 +1011,7 @@
       return;
     }
     if (btn.type === "idle_show") {
-      enterIdleShowcase(true);
+      enterIdleShowcase(true, typeof btn.scene === "number" ? btn.scene : undefined);
       return;
     }
 
@@ -1212,20 +1283,6 @@
     var months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     var dateStr = days[now.getDay()] + " • " + months[now.getMonth()] + " " + now.getDate();
     document.getElementById("clockDate").textContent = dateStr;
-    if (autoThemeEnabled && channelMap.game && channelMap.game.active && channelMap.game.sub) {
-      var gName = String(channelMap.game.sub);
-      if (gName !== lastAutoGame) {
-        var matched = resolveGameTheme(gName);
-        if (matched) {
-          lastAutoGame = gName;
-          if (matched !== currentTheme) {
-            setTheme(matched);
-            showToast("AUTO THEME: " + matched.toUpperCase() + " (" + gName.toUpperCase() + ")");
-          }
-        }
-      }
-    }
-
     if (window.LiveIdle) {
       window.LiveIdle.updateClock(hs + ":" + ms, dateStr);
     }
@@ -1241,9 +1298,9 @@
   var lastFxFrame = 0;
   var lastTouchTs = Date.now();
 
-  function enterIdleShowcase(manual) {
+  function enterIdleShowcase(manual, targetScene) {
     if (currentMode === "video" || !window.LiveIdle) return;
-    window.LiveIdle.enter(!!manual);
+    window.LiveIdle.enter(!!manual, targetScene);
   }
 
   function markActive() {
