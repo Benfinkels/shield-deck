@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Hyperion Shield Deck — FastAPI + WebSocket + Isolated WASAPI Subprocess + Window Cast Server.
+
+Zero comtypes/COM in the FastAPI process (all WASAPI audio runs inside single-threaded
+audio_worker.py with automatic respawn), so server.py runs indefinitely with zero GC crashes.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+import ctypes
+from ctypes import wintypes
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+import psutil
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+AUDIO_WORKER = BASE_DIR / "audio_worker.py"
+
+DISCORD_PROCS = {"discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"}
+
+user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
+
+# Explicit 64-bit Win32 handle types so GDI/User32 never truncate pointers on 64-bit Python
+user32.GetWindowDC.argtypes = [wintypes.HWND]
+user32.GetWindowDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.ReleaseDC.restype = ctypes.c_int
+user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+user32.PrintWindow.restype = wintypes.BOOL
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.IsWindow.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsIconic.restype = wintypes.BOOL
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+user32.GetWindowRect.restype = wintypes.BOOL
+
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteObject.restype = wintypes.BOOL
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteDC.restype = wintypes.BOOL
+gdi32.GetDIBits.argtypes = [
+    wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+    ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+]
+gdi32.GetDIBits.restype = ctypes.c_int
+
+_gdi_lock = threading.Lock()
+
+
+class AudioBridge:
+    """Supervises isolated single-threaded audio_worker.py + system telemetry + ADB reverse tunnel."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._proc_lock = threading.Lock()
+        self._telemetry: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu_temp": None, "gpu_util": None}
+        self._state: dict[str, Any] = {
+            "ts": 0.0,
+            "channels": [],
+            "sessions": [],
+            "output_name": "Default Output",
+            "mic_name": "Default Mic",
+            "telemetry": dict(self._telemetry),
+        }
+
+    def start(self) -> None:
+        threading.Thread(target=self._run_worker, name="AudioWorkerSupervisor", daemon=True).start()
+        threading.Thread(target=self._run_telemetry, name="TelemetryPoller", daemon=True).start()
+        threading.Thread(target=self._run_adb_tunnel, name="AdbReverseKeeper", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._proc_lock:
+            if self._proc and self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            st = dict(self._state)
+            st["telemetry"] = dict(self._telemetry)
+            return st
+
+    def enqueue(self, action: str, payload: dict[str, Any]) -> None:
+        msg = dict(payload)
+        msg["action"] = action
+        line = json.dumps(msg) + "\n"
+        with self._proc_lock:
+            if self._proc and self._proc.poll() is None and self._proc.stdin:
+                try:
+                    self._proc.stdin.write(line)
+                    self._proc.stdin.flush()
+                except Exception:
+                    pass
+
+    def _run_worker(self) -> None:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        while not self._stop.is_set():
+            proc = subprocess.Popen(
+                [sys.executable, str(AUDIO_WORKER)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+                creationflags=flags,
+            )
+            with self._proc_lock:
+                self._proc = proc
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if self._stop.is_set():
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                        with self._lock:
+                            self._state = data
+                    except Exception:
+                        pass
+            finally:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            if not self._stop.is_set():
+                time.sleep(0.5)
+
+    def _run_telemetry(self) -> None:
+        psutil.cpu_percent(interval=None)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        while not self._stop.is_set():
+            cpu = int(round(psutil.cpu_percent(interval=None)))
+            ram = int(round(psutil.virtual_memory().percent))
+            gpu_temp = None
+            gpu_util = None
+            try:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
+                    timeout=1.5,
+                    creationflags=flags,
+                ).decode("utf-8", errors="ignore").strip()
+                if out:
+                    first = out.splitlines()[0].split(",")
+                    if len(first) >= 2:
+                        gpu_temp = int(first[0].strip())
+                        gpu_util = int(first[1].strip())
+            except Exception:
+                pass
+            self._telemetry = {"cpu": cpu, "ram": ram, "gpu_temp": gpu_temp, "gpu_util": gpu_util}
+            self._stop.wait(2.5)
+
+    def _run_adb_tunnel(self) -> None:
+        adb_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "platform-tools" / "adb.exe"
+        port = os.environ.get("SHIELD_DECK_PORT", "8765")
+        serial = os.environ.get("SHIELD_SERIAL", "").strip()
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        while not self._stop.is_set():
+            if adb_exe.exists():
+                try:
+                    target = serial
+                    if not target:
+                        out = subprocess.check_output(
+                            [str(adb_exe), "devices"],
+                            stderr=subprocess.DEVNULL,
+                            timeout=3,
+                            creationflags=flags,
+                        ).decode("utf-8", errors="ignore")
+                        for line in out.splitlines()[1:]:
+                            parts = line.split()
+                            if len(parts) >= 2 and parts[1] == "device" and ":" not in parts[0] and "._adb-" not in parts[0]:
+                                target = parts[0]
+                                break
+                    if target:
+                        subprocess.run(
+                            [str(adb_exe), "-s", target, "reverse", f"tcp:{port}", f"tcp:{port}"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=4,
+                            creationflags=flags,
+                        )
+                except Exception:
+                    pass
+            self._stop.wait(10.0)
+
+
+# ---------------------------------------------------------------------------
+# Window Enumeration & Non-Focus-Stealing Live Capture (YouTube / Any Window)
+# ---------------------------------------------------------------------------
+class RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+def list_capturable_windows() -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if not title or title in {"Program Manager", "Windows Input Experience"}:
+            return True
+        rect = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        w = rect.right - rect.left
+        h = rect.bottom - rect.top
+        if w < 220 or h < 140:
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc_name = ""
+        try:
+            proc_name = psutil.Process(pid.value).name()
+        except Exception:
+            pass
+        low_t = title.lower()
+        priority = 0
+        if "picture-in-picture" in low_t or "picture in picture" in low_t:
+            priority = 5
+        elif "youtube" in low_t or "twitch" in low_t or "netflix" in low_t or "plex" in low_t:
+            priority = 4
+        elif proc_name.lower() in {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vlc.exe", "mpv.exe"}:
+            priority = 2
+        elif proc_name.lower() in DISCORD_PROCS:
+            priority = 1
+        results.append({
+            "hwnd": int(hwnd), "title": title[:64], "proc": proc_name,
+            "width": w, "height": h, "priority": priority,
+        })
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    results.sort(key=lambda r: (-r["priority"], r["title"].lower()))
+    return results[:18]
+
+
+def capture_window_jpeg(hwnd: int, max_w: int = 1280, quality: int = 76, crop: str = "none") -> bytes | None:
+    with _gdi_lock:
+        if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+            return None
+        rect = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        w = rect.right - rect.left
+        h = rect.bottom - rect.top
+        if w <= 10 or h <= 10:
+            return None
+
+        hwnd_dc = user32.GetWindowDC(hwnd)
+        if not hwnd_dc:
+            return None
+        mfc_dc = gdi32.CreateCompatibleDC(hwnd_dc)
+        bmp = gdi32.CreateCompatibleBitmap(hwnd_dc, w, h)
+        old_obj = gdi32.SelectObject(mfc_dc, bmp)
+        img = None
+        try:
+            ok = user32.PrintWindow(hwnd, mfc_dc, 2)
+            if not ok:
+                ok = user32.PrintWindow(hwnd, mfc_dc, 0)
+            if ok:
+                bmi = BITMAPINFO()
+                bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+                bmi.bmiHeader.biWidth = w
+                bmi.bmiHeader.biHeight = -h
+                bmi.bmiHeader.biPlanes = 1
+                bmi.bmiHeader.biBitCount = 32
+                bmi.bmiHeader.biCompression = 0
+                buf = ctypes.create_string_buffer(w * h * 4)
+                lines = gdi32.GetDIBits(mfc_dc, bmp, 0, h, buf, ctypes.byref(bmi), 0)
+                if lines > 0:
+                    img = Image.frombuffer("RGB", (w, h), buf.raw, "raw", "BGRX", 0, 1)
+        finally:
+            gdi32.SelectObject(mfc_dc, old_obj)
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mfc_dc)
+            user32.ReleaseDC(hwnd, hwnd_dc)
+
+    if img is None:
+        return None
+    iw, ih = img.size
+    if crop == "yt":
+        # Standard YouTube watch page inside Chrome: isolate the 16:9 video player cleanly
+        x0, y0, x1, y1 = int(iw * 0.036), int(ih * 0.144), int(iw * 0.722), int(ih * 0.592)
+        if x1 > x0 + 80 and y1 > y0 + 60:
+            img = img.crop((x0, y0, x1, y1))
+    elif crop == "theater":
+        # YouTube Theater mode: strip Chrome tabs + bookmarks + header + comments below
+        x0, y0, x1, y1 = int(iw * 0.01), int(ih * 0.142), int(iw * 0.99), int(ih * 0.76)
+        if x1 > x0 + 80 and y1 > y0 + 60:
+            img = img.crop((x0, y0, x1, y1))
+    elif crop == "chromeless":
+        # Strip top browser tab/address bar (~11%) cleanly
+        y0 = int(ih * 0.105)
+        if ih - y0 > 80:
+            img = img.crop((0, y0, iw, ih))
+
+    cw, ch = img.size
+    if cw > max_w:
+        scale = max_w / float(cw)
+        img = img.resize((max_w, max(1, int(ch * scale))), Image.BILINEAR)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=quality)
+    return out.getvalue()
+
+
+def _extract_yt_id(text: str) -> str | None:
+    import re
+    if not text:
+        return None
+    patterns = [
+        r"(?:youtube\.com/watch\?[^\s]*v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/embed/)([A-Za-z0-9_-]{11})",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text)
+        if m:
+            return m.group(1)
+    return None
+
+
+def read_windows_clipboard_text() -> str:
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+            timeout=1.5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).decode("utf-8", errors="ignore").strip()
+        return out
+    except Exception:
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# FastAPI App
+# ---------------------------------------------------------------------------
+engine = AudioBridge()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    engine.start()
+    try:
+        yield
+    finally:
+        engine.stop()
+
+
+app = FastAPI(title="Hyperion Shield Deck", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/state")
+async def api_state():
+    return JSONResponse(engine.snapshot())
+
+
+@app.post("/api/command")
+async def api_command(body: dict[str, Any]):
+    action = str(body.get("action", ""))
+    if not action:
+        raise HTTPException(status_code=400, detail="Missing action")
+    engine.enqueue(action, body)
+    return {"ok": True}
+
+
+@app.get("/api/windows")
+async def api_windows():
+    return {"windows": list_capturable_windows()}
+
+
+@app.get("/api/clipboard_yt")
+async def api_clipboard_yt():
+    clip = await asyncio.to_thread(read_windows_clipboard_text)
+    vid = _extract_yt_id(clip)
+    return {"video_id": vid, "raw": clip[:120] if vid else ""}
+
+
+@app.get("/api/window_frame/{hwnd}")
+async def api_window_frame(hwnd: int, max_w: int = 1280, crop: str = "none"):
+    frame = await asyncio.to_thread(capture_window_jpeg, hwnd, max_w, 76, crop)
+    if not frame:
+        raise HTTPException(status_code=404, detail="Window unavailable")
+    return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/stream/window/{hwnd}")
+async def stream_window(hwnd: int, fps: int = 16, max_w: int = 1120):
+    delay = 1.0 / max(4, min(25, fps))
+
+    async def gen():
+        while True:
+            t0 = time.monotonic()
+            frame = await asyncio.to_thread(capture_window_jpeg, hwnd, max_w, 72)
+            if not frame:
+                await asyncio.sleep(0.4)
+                continue
+            yield (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n"
+                b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
+                + frame
+                + b"\r\n"
+            )
+            elapsed = time.monotonic() - t0
+            if elapsed < delay:
+                await asyncio.sleep(delay - elapsed)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+
+    async def sender():
+        while True:
+            await ws.send_text(json.dumps(engine.snapshot()))
+            await asyncio.sleep(0.045)
+
+    async def receiver():
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+                action = msg.get("action")
+                if action:
+                    engine.enqueue(action, msg)
+            except Exception:
+                pass
+
+    send_task = asyncio.create_task(sender())
+    recv_task = asyncio.create_task(receiver())
+    try:
+        done, pending = await asyncio.wait(
+            [send_task, recv_task], return_when=asyncio.FIRST_COMPLETED
+        )
+        for p in pending:
+            p.cancel()
+        for d in done:
+            try:
+                d.result()
+            except Exception:
+                pass
+    except WebSocketDisconnect:
+        send_task.cancel()
+        recv_task.cancel()
+
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    # pythonw.exe (used by Windows Task Scheduler) sets stdout/stderr to None, which crashes uvicorn's tty check
+    if sys.stdout is None:
+        sys.stdout = open(BASE_DIR / "server.log", "a", encoding="utf-8", buffering=1)
+    if sys.stderr is None:
+        sys.stderr = open(BASE_DIR / "server.err.log", "a", encoding="utf-8", buffering=1)
+    port = int(os.environ.get("SHIELD_DECK_PORT", "8765"))
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning", log_config=None)

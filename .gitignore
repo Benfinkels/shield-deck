@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.log
+android_kiosk/build/
+android_kiosk/*.keystore
+deck_buttons.json
+.env
