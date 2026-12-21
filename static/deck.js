@@ -32,6 +32,8 @@
   var BANK_SIZE = 9;
   var lastOutputLabel = "SPEAKERS";
   var sheldonOnline = null;
+  var discordBridgeActive = false;
+  var discordBridgeMuted = false;
   var activeSnapBtn = null;
   var snapTimer = null;
   var toastTimer = null;
@@ -745,6 +747,13 @@
         sub.textContent = channelMap.master.muted ? "SILENCED" : lastOutputLabel;
       } else if (b.id === "output_switch") {
         sub.textContent = lastOutputLabel;
+      } else if (b.id === "discord_mic_mute") {
+        if (discordBridgeActive) {
+          el.classList.add(discordBridgeMuted ? "state-alert" : "state-online");
+          sub.textContent = discordBridgeMuted ? "DISCORD MUTED" : "BRIDGE LIVE";
+        } else {
+          sub.textContent = "HOTKEY MODE";
+        }
       } else if (b.id === "wake_sheldon" && sheldonOnline !== null) {
         el.classList.add(sheldonOnline ? "state-online" : "state-sleep");
         sub.textContent = sheldonOnline ? "SHELDON ONLINE" : "ASLEEP · TAP WAKE";
@@ -928,6 +937,10 @@
     document.getElementById("teleGpu").textContent = tele.gpu_temp != null ? tele.gpu_temp + "°C" : "--°";
     if (tele.sheldon_online !== undefined) {
       sheldonOnline = tele.sheldon_online;
+    }
+    if (tele.discord_mic_bridge !== undefined) {
+      discordBridgeActive = !!tele.discord_mic_bridge;
+      discordBridgeMuted = !!tele.discord_mic_muted;
     }
     syncDeckButtonBadges();
 

@@ -86,16 +86,136 @@ def _find_sd_index(name: str) -> int | None:
     return None
 
 
+class DiscordMicBridge:
+    """Zero-GUI low-latency Focusrite Mic + Soundboard SFX mixer -> VB-Cable ('CABLE Input').
+
+    - Keeps Focusrite Headphones & Focusrite Mic untouched as Windows defaults (zero game latency,
+      Antigravity always hears your real Focusrite mic!).
+    - When VB-Cable ('CABLE Input') is present, continuously streams Focusrite mic -> CABLE Input
+      and mixes triggered Soundboard SFX clips directly into CABLE Input so Discord friends hear
+      both your voice and memes!
+    - Toggling `muted` silences ONLY your voice going to Discord while keeping Antigravity live.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._muted = False
+        self._active = False
+        self._cable_name = ""
+        self._sfx_queue: list[tuple[np.ndarray, int]] = []  # [(stereo_float32_44k, cursor), ...]
+        self._thread: threading.Thread | None = None
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def toggle_mute(self) -> bool:
+        self._muted = not self._muted
+        return self._muted
+
+    def queue_sfx(self, stereo_44k: np.ndarray) -> bool:
+        if not self._active:
+            return False
+        with self._lock:
+            self._sfx_queue.append((stereo_44k, 0))
+        return True
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="DiscordMicBridge", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _find_devices(self) -> tuple[int | None, int | None, str]:
+        in_idx = None
+        out_idx = None
+        out_name = ""
+        try:
+            devs = sd.query_devices()
+            for i, d in enumerate(devs):
+                if d.get("hostapi") != 0:
+                    continue
+                name = str(d.get("name", ""))
+                low = name.lower()
+                if d.get("max_input_channels", 0) > 0 and ("focusrite" in low or "analogue 1" in low):
+                    in_idx = i
+                if d.get("max_output_channels", 0) > 0 and ("cable input" in low or "voicemeeter input" in low):
+                    out_idx = i
+                    out_name = name
+        except Exception:
+            pass
+        return in_idx, out_idx, out_name
+
+    def _run(self) -> None:
+        sr = 44100
+        block = 512  # ~11.6ms low latency
+        while not self._stop.is_set():
+            in_idx, out_idx, out_name = self._find_devices()
+            if in_idx is None or out_idx is None:
+                self._active = False
+                self._cable_name = ""
+                self._stop.wait(4.0)
+                continue
+
+            self._cable_name = out_name
+            try:
+                in_ch = min(2, int(sd.query_devices(in_idx)["max_input_channels"]))
+
+                def callback(indata, outdata, frames, _time_info, _status):
+                    # 1. Copy Focusrite mic (mono ch0 duplicated to stereo, or stereo) unless Discord-muted
+                    if self._muted:
+                        outdata.fill(0.0)
+                    else:
+                        # Scarlett Solo mic is on channel 0 (ch1 is instrument input); mirror ch0 cleanly
+                        mono = indata[:, 0] if in_ch >= 1 else np.zeros(frames, dtype=np.float32)
+                        outdata[:, 0] = mono
+                        outdata[:, 1] = mono
+
+                    # 2. Mix any active Soundboard SFX clips right on top!
+                    with self._lock:
+                        if self._sfx_queue:
+                            keep = []
+                            for clip, pos in self._sfx_queue:
+                                rem = len(clip) - pos
+                                take = min(frames, rem)
+                                if take > 0:
+                                    outdata[:take] += clip[pos : pos + take]
+                                if pos + take < len(clip):
+                                    keep.append((clip, pos + take))
+                            self._sfx_queue = keep
+                            np.clip(outdata, -1.0, 1.0, out=outdata)
+
+                with sd.Stream(
+                    samplerate=sr,
+                    blocksize=block,
+                    dtype="float32",
+                    channels=(in_ch, 2),
+                    device=(in_idx, out_idx),
+                    callback=callback,
+                ):
+                    self._active = True
+                    while not self._stop.is_set():
+                        self._stop.wait(1.0)
+            except Exception:
+                self._active = False
+                self._stop.wait(3.0)
+
+
+mic_bridge = DiscordMicBridge()
+
+
 def _play_wav_dual(wav_path: Path, cfg: dict[str, Any]) -> None:
-    """Play WAV simultaneously to primary headphones and optional secondary virtual mic device."""
+    """Play WAV simultaneously to primary headphones AND Discord virtual mic bridge (if VB-Cable active)."""
     routing = cfg.get("sfx_routing", {})
     primary = routing.get("primary", "")
     secondary = routing.get("secondary", "")
     gain = max(0.05, min(1.5, float(routing.get("volume", 0.85))))
-
-    if not secondary and not primary and abs(gain - 1.0) < 0.05:
-        winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
-        return
 
     with wave.open(str(wav_path), "rb") as wf:
         sr = wf.getframerate()
@@ -107,15 +227,22 @@ def _play_wav_dual(wav_path: Path, cfg: dict[str, Any]) -> None:
         return
     arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
     if ch > 1:
-        arr = arr.reshape(-1, ch)
+        arr = arr.reshape(-1, ch)[:, :2]
     else:
         arr = np.column_stack([arr, arr])
     arr = np.clip(arr * gain, -1.0, 1.0)
 
+    # 1. Inject directly into active DiscordMicBridge (so it mixes cleanly with live Focusrite voice!)
+    injected_into_bridge = False
+    if mic_bridge.active and sr == 44100:
+        injected_into_bridge = mic_bridge.queue_sfx(arr)
+
+    # 2. Always play to primary headphones (Focusrite) + optional manual secondary device
     targets: list[int | None] = [_find_sd_index(primary)]
-    sec_idx = _find_sd_index(secondary)
-    if sec_idx is not None and sec_idx != targets[0]:
-        targets.append(sec_idx)
+    if not injected_into_bridge and secondary:
+        sec_idx = _find_sd_index(secondary)
+        if sec_idx is not None and sec_idx != targets[0]:
+            targets.append(sec_idx)
 
     def _stream_out(dev_idx: int | None):
         try:
@@ -267,10 +394,20 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
             return "Waking Sheldon... opening shortly"
         webbrowser.open(url)
         return "Opened in browser"
+    if stype == "discord_mic_toggle":
+        if mic_bridge.active:
+            is_muted = mic_bridge.toggle_mute()
+            return "Discord Mic MUTED (Antigravity live!)" if is_muted else "Discord Mic LIVE"
+        # Fallback to hotkey if VB-Cable isn't installed yet
+        keys = step.get("keys", ["ctrl", "shift", "m"])
+        send_hotkey_combo(keys)
+        return "Sent " + "+".join(keys).upper()
     if stype == "sound":
         fname = step.get("file", "")
         if fname == "__stop__":
             winsound.PlaySound(None, winsound.SND_PURGE)
+            with mic_bridge._lock:
+                mic_bridge._sfx_queue.clear()
             try:
                 sd.stop()
             except Exception:
@@ -280,7 +417,7 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
         if not p.exists():
             return f"Missing {p.name}"
         _play_wav_dual(p, load_deck_config())
-        return f"Playing {p.stem}"
+        return f"Playing {p.stem}" + (" -> Discord!" if mic_bridge.active else "")
     if stype == "lock_pc":
         user32.LockWorkStation()
         return "Workstation locked"
@@ -453,6 +590,8 @@ class AudioBridge:
             self._telemetry = {
                 "cpu": cpu, "ram": ram, "gpu_temp": gpu_temp, "gpu_util": gpu_util,
                 "sheldon_online": sheldon_online,
+                "discord_mic_bridge": mic_bridge.active,
+                "discord_mic_muted": mic_bridge.muted,
             }
             self._stop.wait(2.5)
 
@@ -662,9 +801,11 @@ engine = AudioBridge()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     engine.start()
+    mic_bridge.start()
     try:
         yield
     finally:
+        mic_bridge.stop()
         engine.stop()
 
 

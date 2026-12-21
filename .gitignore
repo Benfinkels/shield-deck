@@ -4,4 +4,5 @@ __pycache__/
 android_kiosk/build/
 android_kiosk/*.keystore
 deck_buttons.json
+vbcable_setup/
 .env
