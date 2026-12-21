@@ -757,14 +757,13 @@
         }
       } else if (b.id === "voice_agy") {
         if (voiceAgyStatus === "recording") {
-          el.classList.add("state-alert");
-          sub.textContent = "REC · TAP TO SEND";
+          el.classList.add("state-online");
+          sub.textContent = "LISTENING · STOP";
         } else if (voiceAgyStatus === "transcribing" || voiceAgyStatus === "sending") {
           el.classList.add("state-sleep");
           sub.textContent = voiceAgyStatus.toUpperCase() + "...";
         } else {
-          el.classList.add("state-online");
-          sub.textContent = "NO-ALTTAB VOICE";
+          sub.textContent = "TAP TO SPEAK";
         }
       } else if (b.id === "wake_sheldon" && sheldonOnline !== null) {
         el.classList.add(sheldonOnline ? "state-online" : "state-sleep");
