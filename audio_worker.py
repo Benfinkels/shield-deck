@@ -336,7 +336,8 @@ def main() -> None:
     try:
         while True:
             now = time.monotonic()
-            if now - last_ep > 8.0:
+            # Only refresh endpoint handles if missing (avoid churning COM wrappers every 8s!)
+            if spk_vol is None and (now - last_ep) > 5.0:
                 spk_vol, spk_meter, spk_name, mic_vol, mic_meter, mic_name = _get_endpoint_handles()
                 last_ep = now
 

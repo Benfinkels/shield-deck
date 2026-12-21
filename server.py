@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+import winsound
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ import psutil
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+SOUNDS_DIR = BASE_DIR / "sounds"
 AUDIO_WORKER = BASE_DIR / "audio_worker.py"
 DECK_CFG_LOCAL = BASE_DIR / "deck_buttons.json"
 DECK_CFG_EXAMPLE = BASE_DIR / "deck_buttons.example.json"
@@ -163,10 +165,46 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
         return f"Ran {Path(target).name}"
     if stype == "url":
         url = step.get("url", "")
-        if url:
-            webbrowser.open(url)
-            return "Opened in browser"
-        return "Missing URL"
+        if not url:
+            return "Missing URL"
+        if step.get("requires_sheldon") and not bridge.snapshot().get("telemetry", {}).get("sheldon_online"):
+            wake_script = step.get("wake_script") or load_deck_config().get("sheldon_wake_script", "")
+            if wake_script and Path(wake_script).exists():
+                subprocess.Popen(
+                    [sys.executable, wake_script],
+                    creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            def _open_when_awake(target_url: str, host: str, port: int) -> None:
+                deadline = time.monotonic() + 18.0
+                while time.monotonic() < deadline:
+                    try:
+                        with socket.create_connection((host, port), timeout=0.6):
+                            webbrowser.open(target_url)
+                            return
+                    except Exception:
+                        time.sleep(0.8)
+                webbrowser.open(target_url)
+            cfg = load_deck_config()
+            sh_host = cfg.get("sheldon_host", "")
+            if sh_host:
+                threading.Thread(
+                    target=_open_when_awake,
+                    args=(url, sh_host, int(cfg.get("sheldon_port", 8123) or 8123)),
+                    daemon=True,
+                ).start()
+            return "Waking Sheldon... opening shortly"
+        webbrowser.open(url)
+        return "Opened in browser"
+    if stype == "sound":
+        fname = step.get("file", "")
+        if fname == "__stop__":
+            winsound.PlaySound(None, winsound.SND_PURGE)
+            return "Stopped SFX"
+        p = Path(fname) if Path(fname).is_absolute() else (SOUNDS_DIR / fname)
+        if not p.exists():
+            return f"Missing {p.name}"
+        winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return f"Playing {p.stem}"
     if stype == "lock_pc":
         user32.LockWorkStation()
         return "Workstation locked"
