@@ -195,8 +195,14 @@ class DiscordMicBridge:
                 in_ch = min(2, int(sd.query_devices(in_idx)["max_input_channels"]))
 
                 def callback(indata, outdata, frames, _time_info, _status):
-                    # Always capture mono Focusrite ch0 for voice-to-Antigravity recording if armed
-                    mono = indata[:, 0] if in_ch >= 1 else np.zeros(frames, dtype=np.float32)
+                    # Focusrite Scarlett Solo 4th Gen puts Instrument on ch0 and XLR Mic on ch1!
+                    # Summing ch0 + ch1 guarantees full-strength XLR voice regardless of which input is used.
+                    if in_ch >= 2:
+                        mono = np.clip(indata[:, 0] + indata[:, 1], -1.0, 1.0)
+                    elif in_ch == 1:
+                        mono = indata[:, 0]
+                    else:
+                        mono = np.zeros(frames, dtype=np.float32)
                     if self._recording:
                         with self._lock:
                             if self._recording and len(self._rec_chunks) < 2600:  # ~30s max cap

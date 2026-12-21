@@ -5,4 +5,5 @@ android_kiosk/build/
 android_kiosk/*.keystore
 deck_buttons.json
 vbcable_setup/
+sounds/custom_*.wav
 .env
