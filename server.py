@@ -104,6 +104,10 @@ class DiscordMicBridge:
         self._active = False
         self._cable_name = ""
         self._sfx_queue: list[tuple[np.ndarray, int]] = []  # [(stereo_float32_44k, cursor), ...]
+        self._recording = False
+        self._rec_chunks: list[np.ndarray] = []
+        self._prev_muted_before_rec = False
+        self._voice_status = "idle"  # "idle" | "recording" | "transcribing" | "sending"
         self._thread: threading.Thread | None = None
 
     @property
@@ -113,6 +117,29 @@ class DiscordMicBridge:
     @property
     def active(self) -> bool:
         return self._active
+
+    @property
+    def voice_status(self) -> str:
+        return self._voice_status
+
+    def start_voice_capture(self) -> None:
+        with self._lock:
+            self._prev_muted_before_rec = self._muted
+            self._muted = True  # Auto-mute Discord buddies while speaking to Antigravity!
+            self._rec_chunks = []
+            self._recording = True
+            self._voice_status = "recording"
+
+    def stop_voice_capture(self) -> np.ndarray:
+        with self._lock:
+            self._recording = False
+            self._muted = self._prev_muted_before_rec  # Restore Discord mic immediately!
+            chunks = self._rec_chunks
+            self._rec_chunks = []
+            self._voice_status = "transcribing"
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        return np.concatenate(chunks)
 
     def toggle_mute(self) -> bool:
         self._muted = not self._muted
@@ -168,12 +195,17 @@ class DiscordMicBridge:
                 in_ch = min(2, int(sd.query_devices(in_idx)["max_input_channels"]))
 
                 def callback(indata, outdata, frames, _time_info, _status):
-                    # 1. Copy Focusrite mic (mono ch0 duplicated to stereo, or stereo) unless Discord-muted
+                    # Always capture mono Focusrite ch0 for voice-to-Antigravity recording if armed
+                    mono = indata[:, 0] if in_ch >= 1 else np.zeros(frames, dtype=np.float32)
+                    if self._recording:
+                        with self._lock:
+                            if self._recording and len(self._rec_chunks) < 2600:  # ~30s max cap
+                                self._rec_chunks.append(mono.copy())
+
+                    # 1. Copy Focusrite mic to CABLE Input unless Discord-muted
                     if self._muted:
                         outdata.fill(0.0)
                     else:
-                        # Scarlett Solo mic is on channel 0 (ch1 is instrument input); mirror ch0 cleanly
-                        mono = indata[:, 0] if in_ch >= 1 else np.zeros(frames, dtype=np.float32)
                         outdata[:, 0] = mono
                         outdata[:, 1] = mono
 
@@ -275,10 +307,49 @@ def send_hotkey_combo(keys: list[str]) -> None:
         user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, 0)
 
 
-user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-user32.SetWindowPos.restype = wintypes.BOOL
-user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.ShowWindow.restype = wintypes.BOOL
+_whisper_model = None
+_whisper_lock = threading.Lock()
+
+
+def _transcribe_and_send_agy(audio_44k: np.ndarray) -> None:
+    """Transcribe recorded Focusrite speech on CPU (0% GPU!) and continue active Antigravity chat headless."""
+    global _whisper_model
+    try:
+        if len(audio_44k) < 4410:  # <0.1s
+            return
+        # Resample 44.1kHz -> 16kHz cleanly with numpy
+        n_out = int(len(audio_44k) * 16000 / 44100)
+        x_old = np.linspace(0.0, 1.0, len(audio_44k), dtype=np.float32)
+        x_new = np.linspace(0.0, 1.0, n_out, dtype=np.float32)
+        audio_16k = np.interp(x_new, x_old, audio_44k).astype(np.float32)
+
+        with _whisper_lock:
+            if _whisper_model is None:
+                from faster_whisper import WhisperModel
+                local_dir = Path(os.environ.get("USERPROFILE", "")) / "models" / "whisper-small-en"
+                model_src = str(local_dir) if local_dir.exists() else "small.en"
+                _whisper_model = WhisperModel(model_src, device="cpu", compute_type="int8", cpu_threads=4)
+            segs, _ = _whisper_model.transcribe(audio_16k, beam_size=1, vad_filter=True)
+            text = " ".join(s.text.strip() for s in segs).strip()
+
+        if not text:
+            return
+        mic_bridge._voice_status = "sending"
+        # Raise Antigravity on left monitor WITHOUT stealing game focus, then send headless via `agy -c -p`
+        focus_window_by_proc("Antigravity.exe", no_activate=True)
+        agy_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        if agy_exe.exists():
+            subprocess.Popen(
+                [str(agy_exe), "-c", "-p", text],
+                cwd=str(BASE_DIR.parent),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+    except Exception:
+        pass
+    finally:
+        mic_bridge._voice_status = "idle"
 
 
 def focus_window_by_proc(proc_match: str, no_activate: bool = True) -> bool:
@@ -423,6 +494,17 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
             return "Waking Sheldon... opening shortly"
         webbrowser.open(url)
         return "Opened in browser"
+    if stype == "voice_agy":
+        if not mic_bridge.active:
+            return "VB-Cable bridge offline"
+        if mic_bridge.voice_status == "recording":
+            audio = mic_bridge.stop_voice_capture()
+            threading.Thread(target=_transcribe_and_send_agy, args=(audio,), daemon=True).start()
+            return "Transcribing & sending to Antigravity..."
+        if mic_bridge.voice_status == "idle":
+            mic_bridge.start_voice_capture()
+            return "Listening... (Discord muted! Tap again to send)"
+        return f"Busy ({mic_bridge.voice_status})"
     if stype == "discord_mic_toggle":
         if mic_bridge.active:
             is_muted = mic_bridge.toggle_mute()
@@ -465,6 +547,10 @@ user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
 
 # Explicit 64-bit Win32 handle types so GDI/User32 never truncate pointers on 64-bit Python
+user32.SetWindowPos.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
 user32.GetWindowDC.argtypes = [wintypes.HWND]
 user32.GetWindowDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -535,9 +621,10 @@ class AudioBridge:
         with self._lock:
             st = dict(self._state)
             tele = dict(self._telemetry)
-            # Push live DiscordMicBridge mute state on every 15Hz WS tick (instant LED response!)
+            # Push live DiscordMicBridge & Voice Prompt state on every 15Hz WS tick (instant LED response!)
             tele["discord_mic_bridge"] = mic_bridge.active
             tele["discord_mic_muted"] = mic_bridge.muted
+            tele["voice_agy_status"] = mic_bridge.voice_status
             st["telemetry"] = tele
             return st
 

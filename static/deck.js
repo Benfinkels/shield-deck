@@ -34,6 +34,7 @@
   var sheldonOnline = null;
   var discordBridgeActive = false;
   var discordBridgeMuted = false;
+  var voiceAgyStatus = "idle";
   var activeSnapBtn = null;
   var snapTimer = null;
   var toastTimer = null;
@@ -754,6 +755,17 @@
         } else {
           sub.textContent = "HOTKEY MODE";
         }
+      } else if (b.id === "voice_agy") {
+        if (voiceAgyStatus === "recording") {
+          el.classList.add("state-alert");
+          sub.textContent = "REC · TAP TO SEND";
+        } else if (voiceAgyStatus === "transcribing" || voiceAgyStatus === "sending") {
+          el.classList.add("state-sleep");
+          sub.textContent = voiceAgyStatus.toUpperCase() + "...";
+        } else {
+          el.classList.add("state-online");
+          sub.textContent = "NO-ALTTAB VOICE";
+        }
       } else if (b.id === "wake_sheldon" && sheldonOnline !== null) {
         el.classList.add(sheldonOnline ? "state-online" : "state-sleep");
         sub.textContent = sheldonOnline ? "SHELDON ONLINE" : "ASLEEP · TAP WAKE";
@@ -941,6 +953,9 @@
     if (tele.discord_mic_bridge !== undefined) {
       discordBridgeActive = !!tele.discord_mic_bridge;
       discordBridgeMuted = !!tele.discord_mic_muted;
+    }
+    if (tele.voice_agy_status !== undefined) {
+      voiceAgyStatus = tele.voice_agy_status;
     }
     syncDeckButtonBadges();
 
