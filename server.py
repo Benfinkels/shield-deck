@@ -275,8 +275,18 @@ def send_hotkey_combo(keys: list[str]) -> None:
         user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, 0)
 
 
-def focus_window_by_proc(proc_match: str) -> bool:
-    """Bring an already-running desktop app to the foreground cleanly without spawning a duplicate."""
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+
+
+def focus_window_by_proc(proc_match: str, no_activate: bool = True) -> bool:
+    """Bring an already-running desktop app to the top of its monitor WITHOUT stealing game focus.
+
+    Uses HWND_TOPMOST -> HWND_NOTOPMOST with SWP_NOACTIVATE so a fullscreen game on Monitor 1
+    is NEVER alt-tabbed while flipping Antigravity <-> Discord on Monitor 2!
+    """
     target_low = proc_match.lower()
     found_hwnd = None
     WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -299,7 +309,26 @@ def focus_window_by_proc(proc_match: str) -> bool:
     user32.EnumWindows(WNDENUMPROC(cb), 0)
     if not found_hwnd:
         return False
+
+    SW_SHOWNOACTIVATE = 4
     SW_RESTORE = 9
+    HWND_TOPMOST = ctypes.c_void_p(-1)
+    HWND_NOTOPMOST = ctypes.c_void_p(-2)
+    SWP_NOMOVE = 0x0002
+    SWP_NOSIZE = 0x0001
+    SWP_NOACTIVATE = 0x0010
+    SWP_SHOWWINDOW = 0x0040
+    flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+
+    if no_activate:
+        if user32.IsIconic(found_hwnd):
+            user32.ShowWindow(found_hwnd, SW_SHOWNOACTIVATE)
+        # Pulse TOPMOST -> NOTOPMOST with SWP_NOACTIVATE: brings window to front on Monitor 2
+        # while keeping GetForegroundWindow() locked on the user's fullscreen game on Monitor 1!
+        user32.SetWindowPos(found_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        user32.SetWindowPos(found_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        return True
+
     if user32.IsIconic(found_hwnd):
         user32.ShowWindow(found_hwnd, SW_RESTORE)
     fg = user32.GetForegroundWindow()
@@ -505,7 +534,11 @@ class AudioBridge:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             st = dict(self._state)
-            st["telemetry"] = dict(self._telemetry)
+            tele = dict(self._telemetry)
+            # Push live DiscordMicBridge mute state on every 15Hz WS tick (instant LED response!)
+            tele["discord_mic_bridge"] = mic_bridge.active
+            tele["discord_mic_muted"] = mic_bridge.muted
+            st["telemetry"] = tele
             return st
 
     def enqueue(self, action: str, payload: dict[str, Any]) -> None:
