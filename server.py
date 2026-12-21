@@ -7,6 +7,7 @@ audio_worker.py with automatic respawn), so server.py runs indefinitely with zer
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import ctypes
 from ctypes import wintypes
@@ -14,6 +15,7 @@ import io
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -64,10 +66,53 @@ def send_hotkey_combo(keys: list[str]) -> None:
         return
     KEYEVENTF_KEYUP = 0x0002
     for vk in vks:
-        user32.keybd_event(vk, 0, 0, 0)
-    time.sleep(0.04)
+        scan = user32.MapVirtualKeyW(vk, 0)
+        user32.keybd_event(vk, scan, 0, 0)
+    time.sleep(0.05)
     for vk in reversed(vks):
-        user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+        scan = user32.MapVirtualKeyW(vk, 0)
+        user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, 0)
+
+
+def focus_window_by_proc(proc_match: str) -> bool:
+    """Bring an already-running desktop app to the foreground cleanly without spawning a duplicate."""
+    target_low = proc_match.lower()
+    found_hwnd = None
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lparam):
+        nonlocal found_hwnd
+        if not user32.IsWindowVisible(hwnd) or user32.GetWindowTextLengthW(hwnd) <= 0:
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            pname = psutil.Process(pid.value).name().lower()
+            if pname == target_low or pname.startswith(target_low.replace(".exe", "")):
+                found_hwnd = hwnd
+                return False
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    if not found_hwnd:
+        return False
+    SW_RESTORE = 9
+    if user32.IsIconic(found_hwnd):
+        user32.ShowWindow(found_hwnd, SW_RESTORE)
+    fg = user32.GetForegroundWindow()
+    fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+    if fg_tid and fg_tid != cur_tid:
+        user32.AttachThreadInput(cur_tid, fg_tid, True)
+    try:
+        user32.SetForegroundWindow(found_hwnd)
+        user32.BringWindowToTop(found_hwnd)
+    finally:
+        if fg_tid and fg_tid != cur_tid:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+    return True
 
 
 def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
@@ -83,7 +128,16 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
     if stype == "hotkey":
         send_hotkey_combo(step.get("keys", []))
         return "Sent " + "+".join(step.get("keys", [])).upper()
+    if stype == "uri":
+        uri = step.get("uri", "")
+        if uri:
+            os.startfile(uri)
+            return "Triggered"
+        return "Missing URI"
     if stype == "launch":
+        proc = step.get("process", "")
+        if proc and focus_window_by_proc(proc):
+            return f"Focused {proc.replace('.exe', '')}"
         target = step.get("path", "")
         if target and Path(target).exists():
             os.startfile(target)
@@ -121,6 +175,8 @@ def run_deck_step(step: dict[str, Any], bridge: "AudioBridge") -> str:
         return " · ".join(msgs[:3]) or "Macro complete"
     if stype == "snapshot":
         return "Opening live camera"
+    if stype == "idle_show":
+        return "Launching showcase"
     return "Unknown action"
 
 DISCORD_PROCS = {"discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"}
@@ -551,7 +607,12 @@ async def api_deck_snapshot(btn_id: str):
         raise HTTPException(status_code=404, detail="Snapshot button not found")
 
     def _fetch() -> bytes:
-        with urllib.request.urlopen(btn["url"], timeout=3.5) as resp:
+        req = urllib.request.Request(btn["url"])
+        auth = btn.get("auth")
+        if auth:
+            req.add_header("Authorization", "Basic " + base64.b64encode(str(auth).encode("utf-8")).decode("ascii"))
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
             return resp.read()
 
     try:

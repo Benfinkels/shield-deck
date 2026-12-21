@@ -173,6 +173,41 @@
     </div>
   </div>
 
+  <!-- SHOCK-FACTOR ROTATING IDLE SCREENSAVER SHOWCASE -->
+  <div id="idleShowcase" class="idle-showcase hidden">
+    <div id="idleBg0" class="idle-bg idle-bg-ghibli"></div>
+    <div id="idleBg1" class="idle-bg idle-bg-blackhole"></div>
+    <div id="idleBg2" class="idle-bg idle-bg-cyber"></div>
+    <div id="idleBg3" class="idle-bg idle-bg-aurora"></div>
+    <canvas id="idleCanvas" class="idle-canvas"></canvas>
+
+    <!-- Grand Centerpiece Nixie Clock (Scene 4: Aurora + Grand Nixie) -->
+    <div id="grandNixieWrap" class="grand-nixie-wrap hidden">
+      <div class="grand-nixie-bank">
+        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn0">1</span></div>
+        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn1">2</span></div>
+        <div class="gn-colon"><i></i><i></i></div>
+        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn2">0</span></div>
+        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn3">0</span></div>
+        <div class="gn-colon"><i></i><i></i></div>
+        <div class="gn-tube small"><span class="gn-ghost">8</span><span class="gn-lit" id="gn4">0</span></div>
+        <div class="gn-tube small"><span class="gn-ghost">8</span><span class="gn-lit" id="gn5">0</span></div>
+      </div>
+      <div class="gn-sub" id="gnSub">SUN • DEC 20  ·  RTX 4090 --°C</div>
+    </div>
+
+    <!-- Minimalist Floating Cinema HUD (Scenes 1-3) -->
+    <div id="idleHud" class="idle-hud">
+      <div class="idle-clock" id="idleClock">12:00</div>
+      <div class="idle-meta" id="idleMeta">SUN • DEC 20  ·  GPU --°C</div>
+    </div>
+
+    <div class="idle-footer">
+      <span id="idleSceneName" class="idle-scene-name">GHIBLI SEA TRAIN</span>
+      <span class="idle-hint">SWIPE SCENE  •  TAP ANYWHERE TO WAKE</span>
+    </div>
+  </div>
+
   <!-- TOAST FEEDBACK PILL -->
   <div id="deckToast" class="deck-toast hidden"></div>
 
