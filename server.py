@@ -1143,38 +1143,44 @@ def _refresh_live_desk() -> dict[str, Any]:
 
     if need_flights:
         try:
-            fl = _fetch_json_url(f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/25", timeout=4.0)
+            fl = _fetch_json_url(f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/100", timeout=4.0)
             ac_list = fl.get("ac", [])
             parsed = []
-            airborne = 0
+            ground_cnt = 0
             for a in ac_list:
                 alat, alon = a.get("lat"), a.get("lon")
                 if alat is None or alon is None:
                     continue
                 alt = a.get("alt_baro")
                 is_air = isinstance(alt, (int, float)) and alt > 200
-                if is_air:
-                    airborne += 1
+                if not is_air:
+                    ground_cnt += 1
+                    continue
                 dist = _haversine_nm(lat, lon, float(alat), float(alon))
                 callsign = str(a.get("flight") or a.get("r") or a.get("hex") or "UNKN").strip()
                 parsed.append({
                     "callsign": callsign[:10],
                     "type": str(a.get("t") or "---")[:6],
-                    "alt": int(alt) if isinstance(alt, (int, float)) else 0,
-                    "ground": not is_air,
+                    "alt": int(alt),
+                    "ground": False,
                     "gs": int(round(float(a.get("gs") or 0))),
                     "track": int(round(float(a.get("track") or 0))),
                     "dist_nm": round(dist, 1),
                     "lat": round(float(alat), 4),
                     "lon": round(float(alon), 4),
                 })
-            parsed.sort(key=lambda x: (x["ground"], x["dist_nm"]))
+            parsed.sort(key=lambda x: x["dist_nm"])
+            near_air = sum(1 for x in parsed if x["dist_nm"] <= 38.0)
+            range_nm = 40 if near_air >= 3 else 100
+            in_scope = [x for x in parsed if x["dist_nm"] <= range_nm]
             with _live_lock:
                 _live_cache["flights"] = {
-                    "count": len(parsed),
-                    "airborne": airborne,
+                    "count": len(parsed) + ground_cnt,
+                    "airborne": len(parsed),
+                    "ground": ground_cnt,
+                    "range_nm": range_nm,
                     "home": [lat, lon],
-                    "aircraft": parsed[:12],
+                    "aircraft": in_scope[:16],
                 }
                 _live_cache["flights_ts"] = now
         except Exception:
@@ -1344,7 +1350,7 @@ async def api_sounds_upload(
 @app.get("/api/deck/buttons")
 async def api_deck_buttons():
     cfg = load_deck_config()
-    return {"buttons": cfg.get("buttons", [])}
+    return {"buttons": cfg.get("buttons", []), "game_themes": cfg.get("game_themes", {})}
 
 
 @app.post("/api/deck/trigger")

@@ -6,6 +6,16 @@
   var THEMES = ["nixie", "ghibli", "cyberpunk"];
   var currentTheme = localStorage.getItem("shield_deck_theme") || "nixie";
   if (THEMES.indexOf(currentTheme) === -1) currentTheme = "nixie";
+  var autoThemeEnabled = localStorage.getItem("shield_auto_theme") !== "0";
+  var lastAutoGame = "";
+  var customGameThemes = {};
+
+  var DEFAULT_GAME_THEMES = {
+    cyberpunk: ["overwatch", "warhammer", "dawn of war", "dow", "space marine", "helldivers", "squadrons", "no man", "deadlock", "cyberpunk", "valorant", "halo", "destiny", "risk of rain", "stellaris", "starfield", "apex", "cs2", "counter-strike", "league"],
+    ghibli: ["wow", "warcraft", "runescape", "dragonwilds", "manor lords", "northgard", "enshrouded", "palworld", "tavern", "eldegarde", "skyrim", "baldur", "valheim", "elden", "stardew", "minecraft", "terraria", "pummel", "shape of dreams"],
+    nixie: ["diablo", "slay the spire", "7 days", "7days", "factorio", "rimworld", "civ", "path of exile", "doom", "fallout", "tarkov"]
+  };
+  var IGNORED_AUTO_PROCS = ["standby", "steam", "battle.net", "epicgameslauncher", "riotclientservices", "ea", "ubisoft"];
 
   var CHANNELS = [
     { id: "master", name: "MASTER", sub: "SPEAKERS", volume: 0.8, muted: false, peak: 0, active: true },
@@ -380,7 +390,7 @@
     for (var j = 0; j < pills.length; j++) {
       pills[j].classList.toggle("active", pills[j].getAttribute("data-theme") === themeName);
     }
-    var dots = document.querySelectorAll(".t-dot");
+    var dots = document.querySelectorAll(".t-dot[data-theme]");
     for (var k = 0; k < dots.length; k++) {
       dots[k].classList.toggle("active", dots[k].getAttribute("data-theme") === themeName);
     }
@@ -396,12 +406,45 @@
     setTheme(THEMES[next]);
   }
 
+  function resolveGameTheme(gameName) {
+    var low = String(gameName || "").toLowerCase().trim();
+    if (!low || IGNORED_AUTO_PROCS.indexOf(low) !== -1) return null;
+    for (var k in customGameThemes) {
+      if (Object.prototype.hasOwnProperty.call(customGameThemes, k) && low.indexOf(k.toLowerCase()) !== -1) {
+        return customGameThemes[k];
+      }
+    }
+    for (var tName in DEFAULT_GAME_THEMES) {
+      var list = DEFAULT_GAME_THEMES[tName];
+      for (var i = 0; i < list.length; i++) {
+        if (low.indexOf(list[i]) !== -1) return tName;
+      }
+    }
+    return null;
+  }
+
+  function syncAutoThemePill() {
+    var btn = document.getElementById("btnAutoTheme");
+    if (btn) btn.classList.toggle("active", autoThemeEnabled);
+  }
+
   function bindButtons() {
-    // Theme pills & dots
-    var clickables = document.querySelectorAll(".theme-pill, .t-dot");
+    // Theme pills & dots (exclude AUTO button which toggles game-based auto-theming)
+    var clickables = document.querySelectorAll(".theme-pill, .t-dot[data-theme]");
     for (var i = 0; i < clickables.length; i++) {
       clickables[i].addEventListener("click", function () {
         setTheme(this.getAttribute("data-theme"));
+      });
+    }
+    var autoBtn = document.getElementById("btnAutoTheme");
+    if (autoBtn) {
+      syncAutoThemePill();
+      autoBtn.addEventListener("click", function () {
+        autoThemeEnabled = !autoThemeEnabled;
+        localStorage.setItem("shield_auto_theme", autoThemeEnabled ? "1" : "0");
+        lastAutoGame = "";
+        syncAutoThemePill();
+        showToast("AUTO GAME THEME " + (autoThemeEnabled ? "ON" : "OFF"));
       });
     }
 
@@ -772,6 +815,7 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var all = data.buttons || [];
+        customGameThemes = data.game_themes || {};
         deckButtons = [];
         sfxButtons = [];
         for (var i = 0; i < all.length; i++) {
@@ -1071,6 +1115,20 @@
     if (tele.voice_agy_status !== undefined) {
       voiceAgyStatus = tele.voice_agy_status;
     }
+    if (autoThemeEnabled && channelMap.game && channelMap.game.active && channelMap.game.sub) {
+      var gName = String(channelMap.game.sub);
+      if (gName !== lastAutoGame) {
+        var matched = resolveGameTheme(gName);
+        if (matched) {
+          lastAutoGame = gName;
+          if (matched !== currentTheme) {
+            setTheme(matched);
+            showToast("AUTO THEME: " + matched.toUpperCase() + " (" + gName.toUpperCase() + ")");
+          }
+        }
+      }
+    }
+
     if (window.LiveIdle) {
       window.LiveIdle.updateData({
         theme: currentTheme,
@@ -1154,6 +1212,20 @@
     var months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     var dateStr = days[now.getDay()] + " • " + months[now.getMonth()] + " " + now.getDate();
     document.getElementById("clockDate").textContent = dateStr;
+    if (autoThemeEnabled && channelMap.game && channelMap.game.active && channelMap.game.sub) {
+      var gName = String(channelMap.game.sub);
+      if (gName !== lastAutoGame) {
+        var matched = resolveGameTheme(gName);
+        if (matched) {
+          lastAutoGame = gName;
+          if (matched !== currentTheme) {
+            setTheme(matched);
+            showToast("AUTO THEME: " + matched.toUpperCase() + " (" + gName.toUpperCase() + ")");
+          }
+        }
+      }
+    }
+
     if (window.LiveIdle) {
       window.LiveIdle.updateClock(hs + ":" + ms, dateStr);
     }

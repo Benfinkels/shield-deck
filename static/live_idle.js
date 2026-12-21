@@ -457,14 +457,20 @@
       }
 
       var fl = world.flights;
-      box(x2, topY, w2, cardH, "OVERHEAD AIRSPACE · 25 NM RADAR");
+      var rangeNm = (fl && fl.range_nm) || 100;
+      box(x2, topY, w2, cardH, "OVERHEAD AIRSPACE · " + rangeNm + " NM RADAR");
       var rcx = x2 + w2 * 0.5, rcy = topY + 154, rRad = 108;
       c.fillStyle = "#040d0a"; c.beginPath(); c.arc(rcx, rcy, rRad, 0, Math.PI * 2); c.fill();
       c.strokeStyle = "rgba(52, 211, 153, 0.25)"; c.lineWidth = 1;
       c.beginPath(); c.arc(rcx, rcy, rRad, 0, Math.PI * 2); c.stroke();
-      c.beginPath(); c.arc(rcx, rcy, rRad * 0.6, 0, Math.PI * 2); c.stroke();
-      c.beginPath(); c.arc(rcx, rcy, rRad * 0.25, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.arc(rcx, rcy, rRad * 0.5, 0, Math.PI * 2); c.stroke();
       c.beginPath(); c.moveTo(rcx - rRad, rcy); c.lineTo(rcx + rRad, rcy); c.moveTo(rcx, rcy - rRad); c.lineTo(rcx, rcy + rRad); c.stroke();
+      // Subtle range labels & home center dot
+      c.fillStyle = "rgba(110, 231, 183, 0.45)"; c.font = "700 8.5px Consolas, monospace"; c.textAlign = "left";
+      c.fillText((rangeNm / 2) + "nm", rcx + 3, rcy - rRad * 0.5 + 10);
+      c.fillText(rangeNm + "nm", rcx + 3, rcy - rRad + 11);
+      c.fillStyle = p.a1; c.beginPath(); c.arc(rcx, rcy, 2.5, 0, Math.PI * 2); c.fill();
+
       var sweep = (t * 0.0014) % (Math.PI * 2);
       c.fillStyle = "rgba(52, 211, 153, 0.14)";
       c.beginPath(); c.moveTo(rcx, rcy); c.arc(rcx, rcy, rRad, sweep - 0.45, sweep); c.closePath(); c.fill();
@@ -473,28 +479,50 @@
 
       if (fl && fl.aircraft) {
         var hLat = fl.home[0], hLon = fl.home[1], cosLat = Math.cos(hLat * Math.PI / 180);
+        var placedLabels = [];
         for (var fi = 0; fi < fl.aircraft.length; fi++) {
           var ac = fl.aircraft[fi];
-          var bx = rcx + ((ac.lon - hLon) * 60 * cosLat / 25) * rRad;
-          var by = rcy + (-(ac.lat - hLat) * 60 / 25) * rRad;
-          if (Math.hypot(bx - rcx, by - rcy) > rRad - 4) continue;
-          c.fillStyle = ac.ground ? "#fbbf24" : "#6ee7b7";
-          c.fillRect(bx - 2.5, by - 2.5, 5, 5);
+          var bx = rcx + ((ac.lon - hLon) * 60 * cosLat / rangeNm) * rRad;
+          var by = rcy + (-(ac.lat - hLat) * 60 / rangeNm) * rRad;
+          if (Math.hypot(bx - rcx, by - rcy) > rRad - 5) continue;
+          // Directional aircraft chevron + heading trail
           var trk = (ac.track - 90) * Math.PI / 180;
-          c.strokeStyle = ac.ground ? "rgba(251,191,36,0.6)" : "rgba(110,231,183,0.75)";
-          c.lineWidth = 1.2; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + Math.cos(trk) * 10, by + Math.sin(trk) * 10); c.stroke();
-          if (fi < 4 && !ac.ground) { c.fillStyle = "#d1fae5"; c.font = "700 9px Consolas, monospace"; c.fillText(ac.callsign, bx + 6, by + 3); }
+          c.strokeStyle = "rgba(110,231,183,0.45)"; c.lineWidth = 1.3;
+          c.beginPath(); c.moveTo(bx, by); c.lineTo(bx - Math.cos(trk) * 11, by - Math.sin(trk) * 11); c.stroke();
+          c.save(); c.translate(bx, by); c.rotate(trk);
+          c.fillStyle = "#6ee7b7";
+          c.beginPath(); c.moveTo(5.5, 0); c.lineTo(-3.5, -3.5); c.lineTo(-2, 0); c.lineTo(-3.5, 3.5); c.closePath(); c.fill();
+          c.restore();
+          // Anti-overlap callsign label placement
+          if (fi < 7) {
+            var lx = bx + 7, ly = by + 3;
+            if (lx > rcx + rRad - 46) lx = bx - 48;
+            var hit = false;
+            for (var pl = 0; pl < placedLabels.length; pl++) {
+              if (Math.abs(placedLabels[pl][0] - lx) < 46 && Math.abs(placedLabels[pl][1] - ly) < 12) { hit = true; break; }
+            }
+            if (!hit) {
+              placedLabels.push([lx, ly]);
+              c.fillStyle = "#d1fae5"; c.font = "700 9px Consolas, monospace"; c.textAlign = "left";
+              c.fillText(ac.callsign, lx, ly);
+            }
+          }
+        }
+        if (!fl.aircraft.length) {
+          c.fillStyle = "rgba(110, 231, 183, 0.55)"; c.font = "700 10px Consolas, monospace"; c.textAlign = "center";
+          c.fillText("QUIET SKIES · " + rangeNm + " NM", rcx, rcy + 26);
+          c.textAlign = "left";
         }
         c.fillStyle = "#34d399"; c.font = "800 13px Consolas, monospace";
-        c.fillText(fl.airborne + " AIRBORNE  ·  " + fl.count + " IN RANGE", x2 + 16, topY + 286);
+        c.fillText(fl.airborne + " AIRBORNE  ·  " + (fl.ground || 0) + " AT GATE", x2 + 16, topY + 286);
         var shown = Math.min(5, fl.aircraft.length);
         for (var ai = 0; ai < shown; ai++) {
           var a2 = fl.aircraft[ai], ay = topY + 318 + ai * 36;
           c.fillStyle = "rgba(0,0,0,0.34)"; c.fillRect(x2 + 14, ay - 16, w2 - 28, 28);
-          c.fillStyle = a2.ground ? "#fbbf24" : p.txt; c.font = "800 12px Consolas, monospace";
+          c.fillStyle = p.txt; c.font = "800 12px Consolas, monospace";
           c.fillText(a2.callsign.padEnd(9, " ") + a2.type, x2 + 22, ay + 2);
           c.textAlign = "right"; c.fillStyle = "#6ee7b7";
-          var altTxt = a2.ground ? "GND" : (Math.round(a2.alt / 100) * 100).toLocaleString() + "ft";
+          var altTxt = (Math.round(a2.alt / 100) * 100).toLocaleString() + "ft";
           c.fillText(altTxt + " · " + a2.dist_nm + "nm", x2 + w2 - 22, ay + 2);
           c.textAlign = "left";
         }
