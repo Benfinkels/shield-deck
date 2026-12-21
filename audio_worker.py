@@ -61,21 +61,15 @@ CLSID_PolicyConfigClient = GUID("{870af99c-171d-4f9e-af0d-e63df40c2bc9}")
 def _cycle_default_playback() -> str | None:
     """Switch Windows default playback device to the next active render endpoint."""
     try:
-        render_devs = []
-        for d in AudioUtilities.GetAllDevices():
-            if not d:
-                continue
-            st = str(getattr(d, "state", "")).lower()
-            df = str(getattr(d, "data_flow", "")).lower()
-            if "active" in st and ("render" in df or df == "0" or "output" in df):
-                render_devs.append(d)
-        if not render_devs:
-            # Fallback: filter active devices that look like playback endpoints (exclude mics/inputs)
-            for d in AudioUtilities.GetAllDevices():
-                if d and "active" in str(getattr(d, "state", "")).lower():
-                    fn = (d.FriendlyName or "").lower()
-                    if not any(k in fn for k in ("microphone", "mic", "analogue 1", "line in", "input", "broadcast")):
-                        render_devs.append(d)
+        # Windows MMDevice IDs starting with "{0.0.0." are strictly eRender (playback); "{0.0.1." are eCapture.
+        render_devs = [
+            d for d in AudioUtilities.GetAllDevices()
+            if d
+            and str(getattr(d, "id", "")).startswith("{0.0.0.")
+            and "active" in str(getattr(d, "state", "")).lower()
+            and "broadcast" not in (d.FriendlyName or "").lower()
+            and "cam link" not in (d.FriendlyName or "").lower()
+        ]
         if len(render_devs) < 2:
             return None
         cur = AudioUtilities.GetSpeakers()

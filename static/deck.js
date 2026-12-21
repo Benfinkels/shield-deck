@@ -1031,11 +1031,25 @@
     return c;
   }
 
-  var sprWarm = makeGlowSprite(32, "rgba(255,248,195,0.95)", "rgba(246,200,95,0.4)", "rgba(246,200,95,0)");
-  var sprMint = makeGlowSprite(32, "rgba(215,255,238,0.9)", "rgba(110,231,183,0.38)", "rgba(110,231,183,0)");
-  var sprAmber = makeGlowSprite(24, "rgba(255,205,120,0.85)", "rgba(255,120,25,0.32)", "rgba(255,100,15,0)");
-  var sprLantern = makeGlowSprite(96, "rgba(255,215,115,0.65)", "rgba(255,175,55,0.22)", "rgba(255,160,40,0)");
-  var sprCloud = makeGlowSprite(64, "rgba(195,228,238,0.32)", "rgba(195,228,238,0.12)", "rgba(195,228,238,0)");
+  var sprWarm = makeGlowSprite(32, "rgba(255,248,195,0.95)", "rgba(246,200,95,0.45)", "rgba(246,200,95,0)");
+  var sprMint = makeGlowSprite(32, "rgba(215,255,238,0.92)", "rgba(110,231,183,0.42)", "rgba(110,231,183,0)");
+  var sprAmber = makeGlowSprite(28, "rgba(255,215,130,0.9)", "rgba(255,120,25,0.38)", "rgba(255,100,15,0)");
+  var sprLantern = makeGlowSprite(96, "rgba(255,218,118,0.72)", "rgba(255,175,55,0.26)", "rgba(255,160,40,0)");
+  var sprCloud = makeGlowSprite(64, "rgba(195,228,238,0.34)", "rgba(195,228,238,0.13)", "rgba(195,228,238,0)");
+
+  // Pre-baked vertical gradient strips (1x128) — 1 drawImage = 0.05ms, lush full-width glow!
+  function makeVStrip(h, c0, c1, c2) {
+    var c = document.createElement("canvas");
+    c.width = 2; c.height = h;
+    var ctx = c.getContext("2d");
+    var g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, c0); g.addColorStop(0.5, c1); g.addColorStop(1, c2);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 2, h);
+    return c;
+  }
+  var sprNixieTop = makeVStrip(128, "rgba(255,115,20,0.78)", "rgba(255,95,15,0.22)", "rgba(255,95,15,0)");
+  var sprNixieBot = makeVStrip(128, "rgba(255,95,15,0)", "rgba(255,95,15,0.22)", "rgba(255,110,18,0.72)");
+  var sprCyberScan = makeVStrip(96, "rgba(0,240,255,0)", "rgba(0,240,255,0.45)", "rgba(0,240,255,0)");
 
   function resizeCanvases() {
     // Ambient FX at 0.75x CSS res = 4x less pixel fillrate on Tegra K1 while soft glows look identical!
@@ -1093,21 +1107,21 @@
     if (waveHistory.length > 72) waveHistory.shift();
 
     if (currentTheme === "nixie") {
-      // Soft amber vent glow strips (cheap solid fillRect with breathing alpha)
-      var glow = 0.16 + energy * 0.25 + 0.04 * Math.sin(t * 0.004);
-      fxCtx.fillStyle = "rgba(255, 110, 20, " + glow.toFixed(3) + ")";
-      fxCtx.fillRect(0, 0, w, 16);
-      fxCtx.fillRect(0, h - 14, w, 14);
+      // Lush breathing warm-amber vacuum-tube underglow via pre-baked 1-draw sprite strips!
+      var glow = 0.42 + energy * 0.48 + 0.1 * Math.sin(t * 0.0038);
+      fxCtx.globalAlpha = Math.min(1, glow);
+      fxCtx.drawImage(sprNixieTop, 0, 0, w, 130);
+      fxCtx.drawImage(sprNixieBot, 0, h - 120, w, 120);
 
-      // Rising incandescent ember motes via pre-baked sprite
-      for (var i = 0; i < 18; i++) {
+      // Rising incandescent ember motes via pre-baked sprite (all 26!)
+      for (var i = 0; i < motes.length; i++) {
         var m = motes[i];
-        m.y += m.vy * (1.4 + energy * 2.2);
+        m.y += m.vy * (1.5 + energy * 2.4);
         if (m.y < -0.02) { m.y = 1.02; m.x = Math.random(); }
-        var mx = m.x * w + Math.sin(t * 0.001 + m.phase) * 14;
+        var mx = m.x * w + Math.sin(t * 0.0012 + m.phase) * 18;
         var my = m.y * h;
-        var sz = m.r * 7;
-        fxCtx.globalAlpha = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 0.003 + m.phase));
+        var sz = m.r * (8.5 + energy * 3);
+        fxCtx.globalAlpha = 0.42 + 0.52 * (0.5 + 0.5 * Math.sin(t * 0.0032 + m.phase));
         fxCtx.drawImage(sprAmber, mx - sz * 0.5, my - sz * 0.5, sz, sz);
       }
       fxCtx.globalAlpha = 1;
@@ -1115,54 +1129,60 @@
       // Drifting painted clouds via pre-baked sprite
       for (var c = 0; c < clouds.length; c++) {
         var cl = clouds[c];
-        cl.x += cl.speed * 1.6;
+        cl.x += cl.speed * 1.8;
         if (cl.x > 1.2) cl.x = -0.25;
-        fxCtx.globalAlpha = cl.alpha * 2.4;
-        fxCtx.drawImage(sprCloud, (cl.x - cl.w * 0.5) * w, (cl.y - cl.h) * h, cl.w * w, cl.h * h * 2.2);
+        fxCtx.globalAlpha = cl.alpha * 2.6;
+        fxCtx.drawImage(sprCloud, (cl.x - cl.w * 0.5) * w, (cl.y - cl.h) * h, cl.w * w, cl.h * h * 2.3);
       }
 
       // Warm flickering corner lantern halos via pre-baked sprite
-      fxCtx.globalAlpha = 0.55 + 0.16 * Math.sin(t * 0.007) + 0.08 * Math.sin(t * 0.019) + energy * 0.25;
-      fxCtx.drawImage(sprLantern, w * 0.06 - 125, h * 0.87 - 125, 250, 250);
-      fxCtx.drawImage(sprLantern, w * 0.94 - 125, h * 0.87 - 125, 250, 250);
+      fxCtx.globalAlpha = 0.65 + 0.18 * Math.sin(t * 0.007) + 0.09 * Math.sin(t * 0.019) + energy * 0.25;
+      fxCtx.drawImage(sprLantern, w * 0.06 - 140, h * 0.87 - 140, 280, 280);
+      fxCtx.drawImage(sprLantern, w * 0.94 - 140, h * 0.87 - 140, 280, 280);
 
-      // Glowing golden & mint fireflies via pre-baked sprites (zero gradients!)
-      for (var f = 0; f < 24; f++) {
+      // All 38 glowing golden & mint fireflies via pre-baked sprites (zero gradients!)
+      for (var f = 0; f < fireflies.length; f++) {
         var ff = fireflies[f];
-        ff.x += (ff.vx + Math.sin(t * 0.0008 + ff.phase) * 0.00018) * 1.5;
-        ff.y += ff.vy * (1.5 + energy * 2.4);
+        ff.x += (ff.vx + Math.sin(t * 0.0009 + ff.phase) * 0.00022) * 1.6;
+        ff.y += ff.vy * (1.6 + energy * 2.6);
         if (ff.x < -0.02) ff.x = 1.02;
         if (ff.x > 1.02) ff.x = -0.02;
         if (ff.y < 0.05) { ff.y = 0.94; ff.x = Math.random(); }
         if (ff.y > 0.96) ff.y = 0.08;
 
-        fxCtx.globalAlpha = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 0.0028 * ff.speed + ff.phase));
-        var fsz = ff.r * (6.5 + energy * 5);
+        fxCtx.globalAlpha = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 0.003 * ff.speed + ff.phase));
+        var fsz = ff.r * (7.5 + energy * 6);
         fxCtx.drawImage(ff.warm ? sprWarm : sprMint, ff.x * w - fsz * 0.5, ff.y * h - fsz * 0.5, fsz, fsz);
       }
       fxCtx.globalAlpha = 1;
     } else if (currentTheme === "cyberpunk") {
-      // Lightweight perimeter fiber-optic tracer streaks
+      // Holographic cyan scanline sweep via pre-baked 1-draw sprite!
+      var scanY = ((t * 0.06) % (h + 110)) - 96;
+      fxCtx.globalAlpha = 0.22 + energy * 0.28;
+      fxCtx.drawImage(sprCyberScan, 0, scanY, w, 96);
+      fxCtx.globalAlpha = 1;
+
+      // All 18 sleek perimeter fiber-optic tracer streaks with bright glowing tips
       var pad = 16;
-      fxCtx.lineWidth = 2.2;
-      for (var p = 0; p < 12; p++) {
+      fxCtx.lineWidth = 2.4;
+      for (var p = 0; p < packets.length; p++) {
         var pk = packets[p];
-        pk.t = (pk.t + pk.speed * (1.5 + energy * 1.5)) % 1;
+        pk.t = (pk.t + pk.speed * (1.6 + energy * 1.8)) % 1;
         var px = 0, py = 0, tx = 0, ty = 0;
-        var tail = 26;
+        var tail = 36;
         if (pk.edge === 0) { px = pad + pk.t * (w - pad * 2); py = pad; tx = px - tail; ty = py; }
         else if (pk.edge === 1) { px = w - pad; py = pad + pk.t * (h - pad * 2); tx = px; ty = py - tail; }
         else if (pk.edge === 2) { px = w - pad - pk.t * (w - pad * 2); py = h - pad; tx = px + tail; ty = py; }
         else { px = pad; py = h - pad - pk.t * (h - pad * 2); tx = px; ty = py + tail; }
 
-        fxCtx.strokeStyle = pk.magenta ? "rgba(255, 42, 133, 0.78)" : "rgba(0, 240, 255, 0.78)";
+        fxCtx.strokeStyle = pk.magenta ? "rgba(255, 42, 133, 0.85)" : "rgba(0, 240, 255, 0.85)";
         fxCtx.beginPath();
         fxCtx.moveTo(tx, ty);
         fxCtx.lineTo(px, py);
         fxCtx.stroke();
 
         fxCtx.fillStyle = "#ffffff";
-        fxCtx.fillRect(px - 1.5, py - 1.5, 3, 3);
+        fxCtx.fillRect(px - 2, py - 2, 4, 4);
       }
     }
 
