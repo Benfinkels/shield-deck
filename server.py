@@ -745,23 +745,38 @@ class AudioBridge:
 
     def _run_telemetry(self) -> None:
         psutil.cpu_percent(interval=None)
+        prev_net = psutil.net_io_counters()
+        prev_ts = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         while not self._stop.is_set():
             cpu = int(round(psutil.cpu_percent(interval=None)))
             ram = int(round(psutil.virtual_memory().percent))
+            now_ts = time.monotonic()
+            cur_net = psutil.net_io_counters()
+            dt = max(0.5, now_ts - prev_ts)
+            net_down_mbps = round(max(0.0, (cur_net.bytes_recv - prev_net.bytes_recv) * 8.0 / dt / 1_000_000.0), 1)
+            net_up_mbps = round(max(0.0, (cur_net.bytes_sent - prev_net.bytes_sent) * 8.0 / dt / 1_000_000.0), 1)
+            prev_net, prev_ts = cur_net, now_ts
             gpu_temp = None
             gpu_util = None
+            gpu_power = None
+            gpu_vram_used = None
+            gpu_vram_total = None
             try:
                 out = subprocess.check_output(
-                    ["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
+                    ["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,power.draw,memory.used,memory.total", "--format=csv,noheader,nounits"],
                     timeout=1.5,
                     creationflags=flags,
                 ).decode("utf-8", errors="ignore").strip()
                 if out:
-                    first = out.splitlines()[0].split(",")
+                    first = [x.strip() for x in out.splitlines()[0].split(",")]
                     if len(first) >= 2:
-                        gpu_temp = int(first[0].strip())
-                        gpu_util = int(first[1].strip())
+                        gpu_temp = int(float(first[0]))
+                        gpu_util = int(float(first[1]))
+                    if len(first) >= 5:
+                        gpu_power = int(round(float(first[2])))
+                        gpu_vram_used = round(float(first[3]) / 1024.0, 1)
+                        gpu_vram_total = round(float(first[4]) / 1024.0, 1)
             except Exception:
                 pass
             sheldon_online = None
@@ -775,7 +790,10 @@ class AudioBridge:
                 except Exception:
                     sheldon_online = False
             self._telemetry = {
-                "cpu": cpu, "ram": ram, "gpu_temp": gpu_temp, "gpu_util": gpu_util,
+                "cpu": cpu, "ram": ram,
+                "gpu_temp": gpu_temp, "gpu_util": gpu_util,
+                "gpu_power": gpu_power, "gpu_vram_used": gpu_vram_used, "gpu_vram_total": gpu_vram_total,
+                "net_down_mbps": net_down_mbps, "net_up_mbps": net_up_mbps,
                 "sheldon_online": sheldon_online,
                 "discord_mic_bridge": mic_bridge.active,
                 "discord_mic_muted": mic_bridge.muted,
@@ -1013,6 +1031,187 @@ async def index():
 @app.get("/api/state")
 async def api_state():
     return JSONResponse(engine.snapshot())
+
+
+# ---------------------------------------------------------------------------
+# Live World Feed Cache (ISS Orbit, Boston Weather, Overhead Flights) + Starforge Save
+# ---------------------------------------------------------------------------
+STARFORGE_FILE = BASE_DIR / "starforge_save.json"
+_live_lock = threading.Lock()
+_live_cache: dict[str, Any] = {
+    "iss": None, "iss_ts": 0.0, "iss_trail": [],
+    "weather": None, "weather_ts": 0.0,
+    "flights": None, "flights_ts": 0.0,
+}
+
+_WMO_TEXT = {
+    0: "CLEAR SKY", 1: "MOSTLY CLEAR", 2: "PARTLY CLOUDY", 3: "OVERCAST",
+    45: "FOG", 48: "RIME FOG", 51: "LIGHT DRIZZLE", 53: "DRIZZLE", 55: "HEAVY DRIZZLE",
+    61: "LIGHT RAIN", 63: "RAIN", 65: "HEAVY RAIN", 66: "FREEZING RAIN", 67: "FREEZING RAIN",
+    71: "LIGHT SNOW", 73: "SNOW", 75: "HEAVY SNOW", 77: "SNOW GRAINS",
+    80: "RAIN SHOWERS", 81: "SHOWERS", 82: "HEAVY SHOWERS", 85: "SNOW SHOWERS", 86: "HEAVY SNOW",
+    95: "THUNDERSTORM", 96: "T-STORM HAIL", 99: "SEVERE STORM",
+}
+
+
+def _fetch_json_url(url: str, timeout: float = 4.0) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": "HyperionShieldDeck/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math
+    r = 3440.065
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _refresh_live_desk() -> dict[str, Any]:
+    cfg = load_deck_config()
+    lat = float(cfg.get("desk_lat", 42.3601))
+    lon = float(cfg.get("desk_lon", -71.0589))
+    city = str(cfg.get("desk_city", "BOSTON")).upper()
+    now = time.time()
+
+    with _live_lock:
+        need_iss = (now - _live_cache["iss_ts"]) > 10.0
+        need_weather = (now - _live_cache["weather_ts"]) > 600.0
+        need_flights = (now - _live_cache["flights_ts"]) > 15.0
+
+    if need_iss:
+        try:
+            d = _fetch_json_url("https://api.wheretheiss.at/v1/satellites/25544", timeout=3.5)
+            ilat, ilon = float(d["latitude"]), float(d["longitude"])
+            iss_obj = {
+                "lat": round(ilat, 3), "lon": round(ilon, 3),
+                "alt_km": round(float(d.get("altitude", 420)), 1),
+                "vel_kmh": int(round(float(d.get("velocity", 27600)))),
+                "vis": str(d.get("visibility", "daylight")).upper(),
+                "dist_nm": int(round(_haversine_nm(lat, lon, ilat, ilon))),
+            }
+            with _live_lock:
+                trail = _live_cache["iss_trail"]
+                if not trail or abs(trail[-1][0] - ilat) + abs(trail[-1][1] - ilon) > 0.2:
+                    trail.append([round(ilat, 2), round(ilon, 2)])
+                    if len(trail) > 50:
+                        del trail[:-50]
+                _live_cache["iss"] = iss_obj
+                _live_cache["iss_ts"] = now
+        except Exception:
+            with _live_lock:
+                _live_cache["iss_ts"] = now - 5.0
+
+    if need_weather:
+        try:
+            wurl = (
+                f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+                "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day"
+                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max"
+                "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=2"
+            )
+            w = _fetch_json_url(wurl, timeout=4.0)
+            cur = w.get("current", {})
+            daily = w.get("daily", {})
+            code = int(cur.get("weather_code", 0))
+            weather_obj = {
+                "city": city,
+                "temp_f": int(round(float(cur.get("temperature_2m", 0)))),
+                "feels_f": int(round(float(cur.get("apparent_temperature", 0)))),
+                "wind_mph": int(round(float(cur.get("wind_speed_10m", 0)))),
+                "humidity": int(round(float(cur.get("relative_humidity_2m", 0)))),
+                "is_day": bool(cur.get("is_day", 1)),
+                "code": code,
+                "cond": _WMO_TEXT.get(code, "CLOUDY"),
+                "high_f": int(round(float(daily.get("temperature_2m_max", [0])[0]))),
+                "low_f": int(round(float(daily.get("temperature_2m_min", [0])[0]))),
+                "precip_pct": int(round(float(daily.get("precipitation_probability_max", [0])[0] or 0))),
+                "sunrise": str(daily.get("sunrise", [""])[0])[-5:],
+                "sunset": str(daily.get("sunset", [""])[0])[-5:],
+            }
+            with _live_lock:
+                _live_cache["weather"] = weather_obj
+                _live_cache["weather_ts"] = now
+        except Exception:
+            with _live_lock:
+                _live_cache["weather_ts"] = now - 540.0
+
+    if need_flights:
+        try:
+            fl = _fetch_json_url(f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/25", timeout=4.0)
+            ac_list = fl.get("ac", [])
+            parsed = []
+            airborne = 0
+            for a in ac_list:
+                alat, alon = a.get("lat"), a.get("lon")
+                if alat is None or alon is None:
+                    continue
+                alt = a.get("alt_baro")
+                is_air = isinstance(alt, (int, float)) and alt > 200
+                if is_air:
+                    airborne += 1
+                dist = _haversine_nm(lat, lon, float(alat), float(alon))
+                callsign = str(a.get("flight") or a.get("r") or a.get("hex") or "UNKN").strip()
+                parsed.append({
+                    "callsign": callsign[:10],
+                    "type": str(a.get("t") or "---")[:6],
+                    "alt": int(alt) if isinstance(alt, (int, float)) else 0,
+                    "ground": not is_air,
+                    "gs": int(round(float(a.get("gs") or 0))),
+                    "track": int(round(float(a.get("track") or 0))),
+                    "dist_nm": round(dist, 1),
+                    "lat": round(float(alat), 4),
+                    "lon": round(float(alon), 4),
+                })
+            parsed.sort(key=lambda x: (x["ground"], x["dist_nm"]))
+            with _live_lock:
+                _live_cache["flights"] = {
+                    "count": len(parsed),
+                    "airborne": airborne,
+                    "home": [lat, lon],
+                    "aircraft": parsed[:12],
+                }
+                _live_cache["flights_ts"] = now
+        except Exception:
+            with _live_lock:
+                _live_cache["flights_ts"] = now - 8.0
+
+    with _live_lock:
+        return {
+            "home": {"lat": lat, "lon": lon, "city": city},
+            "iss": _live_cache["iss"],
+            "iss_trail": list(_live_cache["iss_trail"]),
+            "weather": _live_cache["weather"],
+            "flights": _live_cache["flights"],
+            "ts": int(now),
+        }
+
+
+@app.get("/api/live_desk")
+async def api_live_desk():
+    return JSONResponse(await asyncio.to_thread(_refresh_live_desk))
+
+
+@app.get("/api/starforge")
+async def api_starforge_get():
+    if STARFORGE_FILE.exists():
+        try:
+            return JSONResponse(json.loads(STARFORGE_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+    return JSONResponse({})
+
+
+@app.post("/api/starforge")
+async def api_starforge_save(body: dict[str, Any]):
+    raw = json.dumps(body)
+    if len(raw) > 32768:
+        raise HTTPException(status_code=400, detail="Save payload too large")
+    STARFORGE_FILE.write_text(raw, encoding="utf-8")
+    return {"ok": True}
 
 
 @app.post("/api/command")

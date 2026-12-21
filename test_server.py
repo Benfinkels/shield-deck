@@ -14,12 +14,18 @@ def _get(path: str):
 def main():
     html = _get("/").decode("utf-8")
     assert "Hyperion Shield Deck" in html
+    assert "live_idle.js" in html
+    assert len(_get("/static/live_idle.js")) > 10_000
     for asset in ("nixie_bg.jpg", "ghibli_bg.jpg", "cyberpunk_bg.jpg"):
         data = _get(f"/static/assets/{asset}")
         assert len(data) > 50_000, f"{asset} unexpectedly small"
     state = json.loads(_get("/api/state").decode("utf-8"))
     ids = [c["id"] for c in state["channels"]]
     assert ids == ["master", "discord", "game", "media", "mic"], f"Bad channels: {ids}"
+    live = json.loads(_get("/api/live_desk").decode("utf-8"))
+    assert "iss" in live and "weather" in live and "flights" in live, f"Bad live_desk: {live.keys()}"
+    sf = json.loads(_get("/api/starforge").decode("utf-8"))
+    assert isinstance(sf, dict)
     wins = json.loads(_get("/api/windows").decode("utf-8"))["windows"]
     assert isinstance(wins, list)
     frame_info = "none"
@@ -27,7 +33,9 @@ def main():
         jpg = _get(f"/api/window_frame/{wins[0]['hwnd']}")
         assert jpg[:2] == b"\xff\xd8" and len(jpg) > 5_000, "Invalid JPEG frame"
         frame_info = f"{wins[0]['title'][:24]!r} ({len(jpg)//1024} KB JPEG)"
-    print(f"OK: {len(ids)} channels, output={state['output_name']!r}, {len(wins)} windows, sample={frame_info}")
+    w_temp = live["weather"]["temp_f"] if live.get("weather") else "?"
+    fl_cnt = live["flights"]["count"] if live.get("flights") else "?"
+    print(f"OK: {len(ids)} channels, output={state['output_name']!r}, {len(wins)} windows, sample={frame_info}, weather={w_temp}F, flights={fl_cnt}")
 
 
 if __name__ == "__main__":

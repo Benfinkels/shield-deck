@@ -841,6 +841,15 @@
         grid.appendChild(el);
       })(slice[i]);
     }
+    if (window.LiveIdle) {
+      window.LiveIdle.updateData({
+        theme: currentTheme,
+        outputName: state.output_name || lastOutputLabel,
+        activeGame: (channelMap.game && channelMap.game.active) ? channelMap.game.sub : "STANDBY",
+        telemetry: tele,
+        peaks: { master: masterPeak, game: gamePeak, discord: discordPeak, mic: micPeak }
+      });
+    }
     syncDeckButtonBadges();
   }
 
@@ -1071,6 +1080,15 @@
     if (tele.voice_agy_status !== undefined) {
       voiceAgyStatus = tele.voice_agy_status;
     }
+    if (window.LiveIdle) {
+      window.LiveIdle.updateData({
+        theme: currentTheme,
+        outputName: state.output_name || lastOutputLabel,
+        activeGame: (channelMap.game && channelMap.game.active) ? channelMap.game.sub : "STANDBY",
+        telemetry: tele,
+        peaks: { master: masterPeak, game: gamePeak, discord: discordPeak, mic: micPeak }
+      });
+    }
     syncDeckButtonBadges();
 
     var sess = state.sessions || [];
@@ -1145,16 +1163,9 @@
     var months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     var dateStr = days[now.getDay()] + " • " + months[now.getMonth()] + " " + now.getDate();
     document.getElementById("clockDate").textContent = dateStr;
-
-    var idleClk = document.getElementById("idleClock");
-    if (idleClk) idleClk.textContent = hs + ":" + ms;
-    var gpuTxt = document.getElementById("teleGpu") ? document.getElementById("teleGpu").textContent : "--°";
-    var cpuTxt = document.getElementById("teleCpu") ? document.getElementById("teleCpu").textContent : "--%";
-    var metaStr = dateStr + "  ·  RTX 4090 " + gpuTxt + "  ·  CPU " + cpuTxt;
-    var idleMeta = document.getElementById("idleMeta");
-    if (idleMeta) idleMeta.textContent = metaStr;
-    var gnSub = document.getElementById("gnSub");
-    if (gnSub) gnSub.textContent = metaStr;
+    if (window.LiveIdle) {
+      window.LiveIdle.updateClock(hs + ":" + ms, dateStr);
+    }
   }
 
   // ==================== OPTIMIZED 30FPS SPRITE-BASED CANVAS ENGINE ====================
@@ -1166,229 +1177,17 @@
   var fxH = 600;
   var lastFxFrame = 0;
   var lastTouchTs = Date.now();
-  var idleShowcaseActive = false;
-  var idleSceneIdx = 0;
-  var IDLE_SCENES = ["GHIBLI SEA TRAIN", "EVENT HORIZON", "NEO-TOKYO RAIN", "GRAND NIXIE AURORA"];
-  var idleRotateTimer = null;
-  var idleCanvas = document.getElementById("idleCanvas");
-  var idleCtx = idleCanvas ? idleCanvas.getContext("2d") : null;
-
-  // Pre-allocated particles for all 4 shock-factor idle scenes (zero GC allocations per frame!)
-  var rainDrops = [];
-  for (var ri = 0; ri < 85; ri++) {
-    rainDrops.push({ x: Math.random(), y: Math.random(), len: 14 + Math.random() * 24, spd: 0.014 + Math.random() * 0.018, a: 0.16 + Math.random() * 0.34, cyan: ri % 3 !== 0 });
-  }
-  var orbitParts = [];
-  for (var oi = 0; oi < 80; oi++) {
-    orbitParts.push({ ang: Math.random() * Math.PI * 2, rx: 95 + Math.random() * 195, ry: 22 + Math.random() * 68, spd: 0.008 + Math.random() * 0.016, sz: 6 + Math.random() * 12, cyan: oi % 4 === 0, tilt: -0.18 + (Math.random() - 0.5) * 0.14 });
-  }
-  var spinners = [];
-  for (var spi = 0; spi < 14; spi++) {
-    spinners.push({ x: Math.random(), y: 0.28 + Math.random() * 0.45, vx: (spi % 2 === 0 ? 1 : -1) * (0.0008 + Math.random() * 0.0018), cyan: spi % 2 === 0 });
-  }
-  var auroraPts = [];
-  for (var ai = 0; ai < 48; ai++) {
-    auroraPts.push({ x: Math.random(), y: Math.random(), phase: Math.random() * Math.PI * 2, spd: 0.0004 + Math.random() * 0.0009, sz: 10 + Math.random() * 22, kind: ai % 3 });
-  }
-
-  function setIdleScene(idx) {
-    idleSceneIdx = (idx + IDLE_SCENES.length) % IDLE_SCENES.length;
-    for (var i = 0; i < IDLE_SCENES.length; i++) {
-      var bg = document.getElementById("idleBg" + i);
-      if (bg) bg.classList.toggle("active", i === idleSceneIdx);
-    }
-    var isGrand = idleSceneIdx === 3;
-    document.getElementById("grandNixieWrap").classList.toggle("hidden", !isGrand);
-    document.getElementById("idleHud").classList.toggle("hidden", isGrand);
-    document.getElementById("idleSceneName").textContent = IDLE_SCENES[idleSceneIdx];
-  }
 
   function enterIdleShowcase(manual) {
-    if (idleShowcaseActive || currentMode === "video") return;
-    idleShowcaseActive = true;
-    var el = document.getElementById("idleShowcase");
-    el.classList.remove("hidden");
-    if (idleCanvas) {
-      idleCanvas.width = Math.floor(window.innerWidth * 0.75);
-      idleCanvas.height = Math.floor(window.innerHeight * 0.75);
-      idleCtx.setTransform(0.75, 0, 0, 0.75, 0, 0);
-    }
-    setIdleScene(manual ? (idleSceneIdx + 1) % IDLE_SCENES.length : idleSceneIdx);
-    clearInterval(idleRotateTimer);
-    idleRotateTimer = setInterval(function () {
-      if (idleShowcaseActive) setIdleScene(idleSceneIdx + 1);
-    }, 45000);
+    if (currentMode === "video" || !window.LiveIdle) return;
+    window.LiveIdle.enter(!!manual);
   }
-
-  function exitIdleShowcase() {
-    if (!idleShowcaseActive) return;
-    idleShowcaseActive = false;
-    clearInterval(idleRotateTimer);
-    document.getElementById("idleShowcase").classList.add("hidden");
-    lastTouchTs = Date.now();
-  }
-
-  // Swipe left/right inside Idle Showcase to browse scenes; tap anywhere to wake!
-  (function bindIdleGestures() {
-    var el = document.getElementById("idleShowcase");
-    if (!el) return;
-    var sx = 0, sy = 0, moved = false;
-    el.addEventListener("touchstart", function (e) {
-      if (!e.touches.length) return;
-      sx = e.touches[0].clientX;
-      sy = e.touches[0].clientY;
-      moved = false;
-    }, { passive: true });
-    el.addEventListener("touchmove", function (e) {
-      if (!e.touches.length) return;
-      if (Math.abs(e.touches[0].clientX - sx) > 25) moved = true;
-    }, { passive: true });
-    el.addEventListener("touchend", function (e) {
-      if (!e.changedTouches.length) return;
-      var dx = e.changedTouches[0].clientX - sx;
-      if (moved && Math.abs(dx) > 55) {
-        setIdleScene(idleSceneIdx + (dx < 0 ? 1 : -1));
-      } else {
-        exitIdleShowcase();
-      }
-    }, { passive: true });
-    el.addEventListener("click", function () {
-      if (!moved) exitIdleShowcase();
-    });
-  })();
 
   function markActive() {
     lastTouchTs = Date.now();
   }
   window.addEventListener("touchstart", markActive, { passive: true });
   window.addEventListener("mousedown", markActive, { passive: true });
-
-  function drawIdleScene(t, energy) {
-    if (!idleCtx) return;
-    var w = fxW;
-    var h = fxH;
-    idleCtx.clearRect(0, 0, w, h);
-
-    if (idleSceneIdx === 0) {
-      // Scene 0: GHIBLI SEA TRAIN — Slanted glowing rain + golden spirit fireflies + horizon shimmer
-      idleCtx.strokeStyle = "rgba(210, 232, 255, 0.32)";
-      idleCtx.lineWidth = 1.2;
-      idleCtx.beginPath();
-      for (var i = 0; i < 65; i++) {
-        var r = rainDrops[i];
-        r.y += r.spd;
-        r.x -= r.spd * 0.22;
-        if (r.y > 1.05) { r.y = -0.05; r.x = Math.random() * 1.2; }
-        var rx = r.x * w, ry = r.y * h;
-        idleCtx.moveTo(rx, ry);
-        idleCtx.lineTo(rx - r.len * 0.22, ry + r.len);
-      }
-      idleCtx.stroke();
-
-      for (var f = 0; f < 26; f++) {
-        var ff = fireflies[f];
-        ff.x += (ff.vx + Math.sin(t * 0.0008 + ff.phase) * 0.0002) * 1.4;
-        ff.y += ff.vy * (1.3 + energy * 2);
-        if (ff.x < -0.02) ff.x = 1.02;
-        if (ff.x > 1.02) ff.x = -0.02;
-        if (ff.y < 0.08) ff.y = 0.9;
-        idleCtx.globalAlpha = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 0.003 + ff.phase));
-        var sz = ff.r * (8 + energy * 6);
-        idleCtx.drawImage(ff.warm ? sprWarm : sprMint, ff.x * w - sz * 0.5, ff.y * h - sz * 0.5, sz, sz);
-      }
-      idleCtx.globalAlpha = 1;
-    } else if (idleSceneIdx === 1) {
-      // Scene 1: EVENT HORIZON — Swirling relativistic orbital accretion particles!
-      var cx = w * 0.60;
-      var cy = h * 0.50;
-      for (var o = 0; o < orbitParts.length; o++) {
-        var p = orbitParts[o];
-        p.ang += p.spd * (1.0 + energy * 2.2);
-        var ox = Math.cos(p.ang) * p.rx;
-        var oy = Math.sin(p.ang) * p.ry;
-        var rx2 = cx + ox * Math.cos(p.tilt) - oy * Math.sin(p.tilt);
-        var ry2 = cy + ox * Math.sin(p.tilt) + oy * Math.cos(p.tilt);
-        var depth = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(p.ang));
-        var sz2 = p.sz * depth * (1 + energy * 0.6);
-        idleCtx.globalAlpha = depth * 0.88;
-        idleCtx.drawImage(p.cyan ? sprMint : sprAmber, rx2 - sz2 * 0.5, ry2 - sz2 * 0.5, sz2, sz2);
-      }
-      idleCtx.globalAlpha = 1;
-    } else if (idleSceneIdx === 2) {
-      // Scene 2: NEO-TOKYO RAIN — Dual-tone neon rain + aerial traffic light trails + holo scan
-      var scanY = ((t * 0.05) % (h + 100)) - 96;
-      idleCtx.globalAlpha = 0.22 + energy * 0.25;
-      idleCtx.drawImage(sprCyberScan, 0, scanY, w, 96);
-      idleCtx.globalAlpha = 1;
-
-      idleCtx.lineWidth = 1.3;
-      for (var n = 0; n < rainDrops.length; n++) {
-        var rn = rainDrops[n];
-        rn.y += rn.spd * 1.25;
-        rn.x -= rn.spd * 0.3;
-        if (rn.y > 1.05) { rn.y = -0.05; rn.x = Math.random() * 1.25; }
-        var nx = rn.x * w, ny = rn.y * h;
-        idleCtx.strokeStyle = rn.cyan ? "rgba(0, 240, 255, 0.34)" : "rgba(255, 42, 133, 0.28)";
-        idleCtx.beginPath();
-        idleCtx.moveTo(nx, ny);
-        idleCtx.lineTo(nx - rn.len * 0.3, ny + rn.len);
-        idleCtx.stroke();
-      }
-
-      // Flying car spinner light-trails drifting across the megacity canyon
-      for (var s = 0; s < spinners.length; s++) {
-        var sp = spinners[s];
-        sp.x += sp.vx;
-        if (sp.x > 1.08) sp.x = -0.08;
-        if (sp.x < -0.08) sp.x = 1.08;
-        var sx = sp.x * w, sy = sp.y * h;
-        var dir = sp.vx > 0 ? -1 : 1;
-        idleCtx.strokeStyle = sp.cyan ? "rgba(0, 240, 255, 0.72)" : "rgba(255, 70, 90, 0.78)";
-        idleCtx.lineWidth = 2.2;
-        idleCtx.beginPath();
-        idleCtx.moveTo(sx, sy);
-        idleCtx.lineTo(sx + dir * 24, sy);
-        idleCtx.stroke();
-        idleCtx.fillStyle = "#ffffff";
-        idleCtx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
-      }
-    } else {
-      // Scene 3: GRAND NIXIE & BIOLUMINESCENT AURORA FLOW FIELD (100% live generative!)
-      var cols = [
-        "rgba(255, 130, 30, 0.26)",
-        "rgba(0, 240, 210, 0.22)",
-        "rgba(180, 75, 255, 0.22)"
-      ];
-      for (var wave = 0; wave < 3; wave++) {
-        idleCtx.beginPath();
-        var baseY = h * (0.28 + wave * 0.22);
-        for (var x = 0; x <= w; x += 18) {
-          var y = baseY
-            + Math.sin(x * 0.006 + t * 0.0012 * (wave + 1) + wave * 2) * (42 + energy * 55)
-            + Math.cos(x * 0.011 - t * 0.0009) * 24;
-          if (x === 0) idleCtx.moveTo(x, y);
-          else idleCtx.lineTo(x, y);
-        }
-        idleCtx.strokeStyle = cols[wave];
-        idleCtx.lineWidth = 28 + energy * 18;
-        idleCtx.stroke();
-      }
-
-      for (var a = 0; a < auroraPts.length; a++) {
-        var ap = auroraPts[a];
-        ap.x += Math.cos(ap.y * 5 + t * 0.0006 + ap.phase) * ap.spd * (1.2 + energy * 2);
-        ap.y -= ap.spd * (0.8 + energy * 1.5);
-        if (ap.y < -0.05) { ap.y = 1.05; ap.x = Math.random(); }
-        if (ap.x < -0.05) ap.x = 1.05;
-        if (ap.x > 1.05) ap.x = -0.05;
-        idleCtx.globalAlpha = 0.45 + 0.5 * Math.sin(t * 0.002 + ap.phase);
-        var asz = ap.sz * (1 + energy * 0.8);
-        var spr = ap.kind === 0 ? sprAmber : (ap.kind === 1 ? sprMint : sprWarm);
-        idleCtx.drawImage(spr, ap.x * w - asz * 0.5, ap.y * h - asz * 0.5, asz, asz);
-      }
-      idleCtx.globalAlpha = 1;
-    }
-  }
 
   // Pre-bake tiny radial glow sprites ONCE at startup (eliminates 45+ createRadialGradient calls/frame!)
   function makeGlowSprite(size, inner, mid, outer) {
@@ -1462,10 +1261,12 @@
     // Pause ambient canvas while dragging faders so touch tracking gets 100% of Tegra K1 @ 60fps!
     if (activeDragCount > 0 || currentMode === "video") return;
 
-    // Auto-launch rotating shock-factor Idle Showcase after 2.5 minutes of inactivity!
+    // Auto-launch 4-Scene Living Desk Console after 2.5 minutes of inactivity!
+    var idleActive = window.LiveIdle && window.LiveIdle.isActive();
     var idleMs = Date.now() - lastTouchTs;
-    if (idleMs > 150000 && !idleShowcaseActive) {
+    if (idleMs > 150000 && !idleActive) {
       enterIdleShowcase(false);
+      idleActive = true;
     }
 
     if (t - lastFxFrame < 33) return;
@@ -1474,8 +1275,8 @@
     var breath = 0.08 + 0.05 * Math.sin(t * 0.0022) + 0.03 * Math.sin(t * 0.0053);
     var energy = Math.max(breath, masterPeak * 0.95 + discordPeak * 0.3 + gamePeak * 0.35);
 
-    if (idleShowcaseActive) {
-      drawIdleScene(t, energy);
+    if (idleActive) {
+      window.LiveIdle.tick(t, energy);
       return;
     }
 
@@ -1731,6 +1532,9 @@
   }
 
   // ==================== INIT ====================
+  if (window.LiveIdle) {
+    window.LiveIdle.init(function () { lastTouchTs = Date.now(); });
+  }
   buildFaders();
   loadDeckButtons();
   setTheme(currentTheme);

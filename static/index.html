@@ -196,44 +196,48 @@
     </div>
   </div>
 
-  <!-- SHOCK-FACTOR ROTATING IDLE SCREENSAVER SHOWCASE -->
+  <!-- 4-SCENE LIVING DESK CONSOLE (Starforge RTS / Flight Deck / Earth+ISS / Calm Command) -->
   <div id="idleShowcase" class="idle-showcase hidden">
-    <div id="idleBg0" class="idle-bg idle-bg-ghibli"></div>
-    <div id="idleBg1" class="idle-bg idle-bg-blackhole"></div>
-    <div id="idleBg2" class="idle-bg idle-bg-cyber"></div>
-    <div id="idleBg3" class="idle-bg idle-bg-aurora"></div>
-    <canvas id="idleCanvas" class="idle-canvas"></canvas>
-
-    <!-- Grand Centerpiece Nixie Clock (Scene 4: Aurora + Grand Nixie) -->
-    <div id="grandNixieWrap" class="grand-nixie-wrap hidden">
-      <div class="grand-nixie-bank">
-        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn0">1</span></div>
-        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn1">2</span></div>
-        <div class="gn-colon"><i></i><i></i></div>
-        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn2">0</span></div>
-        <div class="gn-tube"><span class="gn-ghost">8</span><span class="gn-lit" id="gn3">0</span></div>
-        <div class="gn-colon"><i></i><i></i></div>
-        <div class="gn-tube small"><span class="gn-ghost">8</span><span class="gn-lit" id="gn4">0</span></div>
-        <div class="gn-tube small"><span class="gn-ghost">8</span><span class="gn-lit" id="gn5">0</span></div>
+    <div class="live-topbar">
+      <div class="live-clock" id="liveClock">12:00  ·  MON • DEC 21</div>
+      <div class="live-tabs">
+        <button class="live-tab active" data-scene="0">01 STARFORGE</button>
+        <button class="live-tab" data-scene="1">02 FLIGHT DECK</button>
+        <button class="live-tab" data-scene="2">03 EARTH + ISS</button>
+        <button class="live-tab" data-scene="3">04 COMMAND</button>
       </div>
-      <div class="gn-sub" id="gnSub">SUN • DEC 20  ·  RTX 4090 --°C</div>
+      <div class="live-actions">
+        <button id="btnIdlePin" class="live-btn">PIN</button>
+        <button id="btnIdleExit" class="live-btn exit">✕ MIXER</button>
+      </div>
     </div>
 
-    <!-- Minimalist Floating Cinema HUD (Scenes 1-3) -->
-    <div id="idleHud" class="idle-hud">
-      <div class="idle-clock" id="idleClock">12:00</div>
-      <div class="idle-meta" id="idleMeta">SUN • DEC 20  ·  GPU --°C</div>
-    </div>
+    <div id="idleStage" class="idle-stage">
+      <canvas id="idleCanvas" class="idle-canvas"></canvas>
 
-    <div class="idle-footer">
-      <span id="idleSceneName" class="idle-scene-name">GHIBLI SEA TRAIN</span>
-      <span class="idle-hint">SWIPE SCENE  •  TAP ANYWHERE TO WAKE</span>
+      <!-- Interactive HUD Overlay for Scene 0: STARFORGE RTS/Civ Space Empire -->
+      <div id="starforgeHud" class="sf-hud">
+        <div class="sf-res-bar">
+          <span class="sf-era" id="sfEraLbl">ERA I · ORBITAL DAWN</span>
+          <span class="sf-stat"><em>ALLOY</em> <b id="sfAlloy">90</b></span>
+          <span class="sf-stat"><em>CREDITS</em> <b id="sfCredits">120</b></span>
+          <span class="sf-stat"><em>SCIENCE</em> <b id="sfScience">15</b></span>
+          <span class="sf-stat"><em>FLEET</em> <b id="sfFleet">2M · 2F · W1</b></span>
+        </div>
+        <div class="sf-cmd-bar">
+          <button id="sfBtnMiner" class="sf-btn"><b>+MINER</b><small>45 CR</small></button>
+          <button id="sfBtnFighter" class="sf-btn"><b>+FIGHTER</b><small>60 ALLOY</small></button>
+          <button id="sfBtnModule" class="sf-btn"><b>+MODULE</b><small>110 ALY/CR</small></button>
+          <button id="sfBtnEra" class="sf-btn era-btn"><b>TECH ERA 2</b><small>120 SCI · 150 ALY</small></button>
+        </div>
+      </div>
     </div>
   </div>
 
   <!-- TOAST FEEDBACK PILL -->
   <div id="deckToast" class="deck-toast hidden"></div>
 
+  <script src="/static/live_idle.js"></script>
   <script src="/static/deck.js"></script>
 </body>
 </html>
