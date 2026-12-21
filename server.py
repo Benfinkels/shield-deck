@@ -389,12 +389,19 @@ def _toggle_agy_ctrl_m(auto_send: bool = False) -> str:
         time.sleep(0.055)
         send_hotkey_combo(["ctrl", "m"])
         time.sleep(0.065)
-        if not starting and auto_send:
-            time.sleep(0.65)
-            send_hotkey_combo(["enter"])
-            time.sleep(0.05)
         _restore_hwnd(prev_fg)
-        return "AGY Listening (Discord muted!)" if starting else "AGY Voice Stopped (Discord restored)"
+        if not starting and auto_send:
+            # 2nd quick hop after Antigravity finishes pasting transcription into input box
+            def _delayed_send():
+                time.sleep(1.35)
+                cur_fg = user32.GetForegroundWindow()
+                if focus_window_by_proc("Antigravity.exe", no_activate=False):
+                    time.sleep(0.055)
+                    send_hotkey_combo(["enter"])
+                    time.sleep(0.055)
+                    _restore_hwnd(cur_fg)
+            threading.Thread(target=_delayed_send, daemon=True).start()
+        return "AGY Listening (Discord muted!)" if starting else "AGY Stopped — Auto-sending!"
 
     # Rollback status if Antigravity window wasn't open
     with mic_bridge._lock:
