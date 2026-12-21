@@ -67,8 +67,7 @@ def _cycle_default_playback() -> str | None:
             if d
             and str(getattr(d, "id", "")).startswith("{0.0.0.")
             and "active" in str(getattr(d, "state", "")).lower()
-            and "broadcast" not in (d.FriendlyName or "").lower()
-            and "cam link" not in (d.FriendlyName or "").lower()
+            and not any(k in (d.FriendlyName or "").lower() for k in ("broadcast", "cam link", "cable input", "voicemeeter"))
         ]
         if len(render_devs) < 2:
             return None
