@@ -7,4 +7,5 @@ deck_buttons.json
 vbcable_setup/
 sounds/custom_*.wav
 starforge_save.json
+saves/
 .env

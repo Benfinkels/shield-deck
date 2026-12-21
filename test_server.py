@@ -14,8 +14,9 @@ def _get(path: str):
 def main():
     html = _get("/").decode("utf-8")
     assert "Hyperion Shield Deck" in html
-    assert "live_idle.js" in html
-    assert len(_get("/static/live_idle.js")) > 10_000
+    assert "live_idle.js" in html and "starforge.js" in html and "desk_dungeon.js" in html
+    for js in ("live_idle.js", "games/starforge.js", "games/desk_dungeon.js"):
+        assert len(_get(f"/static/{js}")) > 8_000, f"{js} unexpectedly small"
     for asset in ("nixie_bg.jpg", "ghibli_bg.jpg", "cyberpunk_bg.jpg"):
         data = _get(f"/static/assets/{asset}")
         assert len(data) > 50_000, f"{asset} unexpectedly small"
@@ -24,8 +25,10 @@ def main():
     assert ids == ["master", "discord", "game", "media", "mic"], f"Bad channels: {ids}"
     live = json.loads(_get("/api/live_desk").decode("utf-8"))
     assert "iss" in live and "weather" in live and "flights" in live, f"Bad live_desk: {live.keys()}"
-    sf = json.loads(_get("/api/starforge").decode("utf-8"))
-    assert isinstance(sf, dict)
+    life = json.loads(_get("/api/life_rpg").decode("utf-8"))
+    assert "realms" in life and len(life["realms"]) >= 1, f"Bad life_rpg: {life.keys()}"
+    assert isinstance(json.loads(_get("/api/game/starforge").decode("utf-8")), dict)
+    assert isinstance(json.loads(_get("/api/game/desk_dungeon").decode("utf-8")), dict)
     wins = json.loads(_get("/api/windows").decode("utf-8"))["windows"]
     assert isinstance(wins, list)
     frame_info = "none"
@@ -35,7 +38,7 @@ def main():
         frame_info = f"{wins[0]['title'][:24]!r} ({len(jpg)//1024} KB JPEG)"
     w_temp = live["weather"]["temp_f"] if live.get("weather") else "?"
     fl_cnt = live["flights"]["count"] if live.get("flights") else "?"
-    print(f"OK: {len(ids)} channels, output={state['output_name']!r}, {len(wins)} windows, sample={frame_info}, weather={w_temp}F, flights={fl_cnt}")
+    print(f"OK: {len(ids)} channels, output={state['output_name']!r}, {len(wins)} windows, sample={frame_info}, weather={w_temp}F, flights={fl_cnt}, realms={len(life['realms'])}, buffs={len(life['buffs'])}")
 
 
 if __name__ == "__main__":

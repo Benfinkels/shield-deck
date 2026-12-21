@@ -519,11 +519,11 @@ body.theme-cyberpunk .clock-sec {
 
 .live-clock {
   font-family: "Consolas", monospace;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 1.4px;
+  letter-spacing: 1.1px;
   color: var(--text-main);
-  min-width: 195px;
+  min-width: 158px;
 }
 
 .live-tabs {
@@ -538,10 +538,10 @@ body.theme-cyberpunk .clock-sec {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 1.1px;
-  padding: 6px 13px;
+  letter-spacing: 0.9px;
+  padding: 6px 10px;
   border-radius: 7px;
   cursor: pointer;
 }
@@ -563,9 +563,9 @@ body.theme-cyberpunk .clock-sec {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.1px;
-  padding: 6px 13px;
+  padding: 6px 12px;
   border-radius: 8px;
-  margin-left: 8px;
+  margin-left: 7px;
   cursor: pointer;
 }
 
@@ -597,63 +597,93 @@ body.theme-cyberpunk .clock-sec {
   display: block;
 }
 
-/* Starforge Mini-4X / RTS Overlay HUD */
-.sf-hud {
+/* Shared Game Overlay HUD (used by Starforge, Desk Dungeon & future games) */
+.game-hud {
   position: absolute;
   top: 0; left: 0; right: 0; bottom: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 20px 14px 20px;
+  padding: 10px 18px 12px 18px;
   pointer-events: none;
   z-index: 4;
 }
 
-.sf-hud.hidden { display: none; }
+.game-hud.hidden { display: none; }
 
-.sf-res-bar {
+.game-top-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.game-res-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(8, 12, 22, 0.78);
+  background: rgba(8, 12, 22, 0.80);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 11px;
-  padding: 7px 16px;
+  border-radius: 10px;
+  padding: 6px 14px;
 }
 
-.sf-era {
+.game-title-pill {
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.4px;
   color: var(--accent);
 }
 
-.sf-stat {
+.game-stat {
   font-family: "Consolas", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-main);
 }
 
-.sf-stat em {
+.game-stat em {
   font-style: normal;
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--text-muted);
   margin-right: 4px;
 }
 
-.sf-cmd-bar {
+.life-buff-row {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.life-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(6, 10, 18, 0.78);
+  margin-right: 6px;
+}
+
+.life-pill em {
+  font-style: normal;
+  opacity: 0.82;
+  margin-left: 4px;
+}
+
+.life-pill.muted { color: var(--text-muted); border-color: rgba(255,255,255,0.1); }
+
+.game-cmd-bar {
   display: flex;
   justify-content: center;
   pointer-events: auto;
 }
 
-.sf-btn {
-  width: 175px;
-  margin: 0 7px;
-  padding: 9px 12px;
+.game-btn {
+  width: 178px;
+  margin: 0 6px;
+  padding: 9px 10px;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(10, 15, 26, 0.84);
+  background: rgba(10, 15, 26, 0.86);
   color: var(--text-muted);
   display: flex;
   flex-direction: column;
@@ -662,30 +692,78 @@ body.theme-cyberpunk .clock-sec {
   transition: transform 0.08s ease, border-color 0.16s ease;
 }
 
-.sf-btn b {
+.game-btn b {
   font-size: 12px;
-  letter-spacing: 1.1px;
+  letter-spacing: 1.0px;
   margin-bottom: 2px;
 }
 
-.sf-btn small {
+.game-btn small {
   font-family: "Consolas", monospace;
-  font-size: 10px;
-  opacity: 0.85;
+  font-size: 9.5px;
+  opacity: 0.88;
 }
 
-.sf-btn.can-afford {
+.game-btn.ready {
   border-color: var(--accent);
   color: var(--text-main);
   background: rgba(20, 28, 44, 0.92);
 }
 
-.sf-btn.era-btn.can-afford {
+.game-btn.highlight.ready {
   background: var(--accent);
   color: #080a0f;
 }
 
-.sf-btn:active { transform: scale(0.94); }
+.game-btn:active { transform: scale(0.94); }
+
+/* Slay-the-Spire Style 3-Card Boss Relic Draft Overlay */
+.relic-modal {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 740px;
+  background: rgba(9, 13, 24, 0.96);
+  border: 1.5px solid var(--accent);
+  border-radius: 16px;
+  padding: 16px;
+  pointer-events: auto;
+  z-index: 9;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.88);
+}
+
+.relic-modal.hidden { display: none; }
+
+.relic-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  color: var(--accent);
+}
+
+.relic-cards {
+  display: flex;
+  justify-content: space-between;
+}
+
+.relic-card {
+  width: 31.8%;
+  padding: 14px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 27, 45, 0.9);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.relic-card:active { transform: scale(0.95); border-color: var(--accent); }
+.relic-card b { display: block; font-size: 13px; letter-spacing: 0.8px; margin-bottom: 5px; color: var(--accent2); }
+.relic-card p { font-size: 11px; line-height: 1.35; color: var(--text-muted); }
 
 /* ==================== MAIN MIXER AREA ==================== */
 #mixerView {

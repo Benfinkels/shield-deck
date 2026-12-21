@@ -26,6 +26,8 @@ import winsound
 from pathlib import Path
 from typing import Any
 
+import life_rpg
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -1195,22 +1197,48 @@ async def api_live_desk():
     return JSONResponse(await asyncio.to_thread(_refresh_live_desk))
 
 
+@app.get("/api/life_rpg")
+async def api_life_rpg():
+    snap = engine.snapshot()
+    with _live_lock:
+        weather = _live_cache.get("weather")
+    return JSONResponse(await asyncio.to_thread(life_rpg.get_life_snapshot, snap, weather))
+
+
+@app.post("/api/life_rpg/event")
+async def api_life_rpg_event(body: dict[str, Any]):
+    ev = str(body.get("event", ""))
+    if not ev:
+        raise HTTPException(status_code=400, detail="Missing event")
+    prof = await asyncio.to_thread(life_rpg.record_cross_event, ev, body.get("value", 1))
+    return JSONResponse({"ok": True, "profile": prof})
+
+
+@app.get("/api/game/{game_id}")
+async def api_game_get(game_id: str):
+    return JSONResponse(await asyncio.to_thread(life_rpg.load_game_save, game_id))
+
+
+@app.post("/api/game/{game_id}")
+async def api_game_save(game_id: str, body: dict[str, Any]):
+    try:
+        await asyncio.to_thread(life_rpg.write_game_save, game_id, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True}
+
+
 @app.get("/api/starforge")
 async def api_starforge_get():
-    if STARFORGE_FILE.exists():
-        try:
-            return JSONResponse(json.loads(STARFORGE_FILE.read_text(encoding="utf-8")))
-        except Exception:
-            pass
-    return JSONResponse({})
+    return JSONResponse(await asyncio.to_thread(life_rpg.load_game_save, "starforge"))
 
 
 @app.post("/api/starforge")
 async def api_starforge_save(body: dict[str, Any]):
-    raw = json.dumps(body)
-    if len(raw) > 32768:
-        raise HTTPException(status_code=400, detail="Save payload too large")
-    STARFORGE_FILE.write_text(raw, encoding="utf-8")
+    try:
+        await asyncio.to_thread(life_rpg.write_game_save, "starforge", body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True}
 
 
