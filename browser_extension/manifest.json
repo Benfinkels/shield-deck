@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Shield Deck PiP Handoff",
+  "version": "1.0.0",
+  "description": "Move the active YouTube video (at its exact timestamp) to Hyperion Shield Deck with native playback and switchable audio.",
+  "permissions": ["activeTab"],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*",
+    "https://www.youtube.com/*"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "shield-deck-pip@hyperion.local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "Send YouTube to Shield Tablet (Alt+Shift+S)",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Send current YouTube video to Shield Tablet"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

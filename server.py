@@ -11,9 +11,11 @@ import base64
 from contextlib import asynccontextmanager
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import io
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -27,8 +29,9 @@ from pathlib import Path
 from typing import Any
 
 import life_rpg
+import yt_player
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -654,6 +657,190 @@ gdi32.GetDIBits.restype = ctypes.c_int
 _gdi_lock = threading.Lock()
 
 
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class _POWERBROADCAST_SETTING(ctypes.Structure):
+    _fields_ = [
+        ("PowerSetting", _GUID),
+        ("DataLength", wintypes.DWORD),
+        ("Data", ctypes.c_ubyte * 4),
+    ]
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("dwTime", wintypes.DWORD),
+    ]
+
+
+_WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class _WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", _WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+    ]
+
+
+class _MSG(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("message", wintypes.UINT),
+        ("wParam", wintypes.WPARAM),
+        ("lParam", wintypes.LPARAM),
+        ("time", wintypes.DWORD),
+        ("pt", wintypes.POINT),
+    ]
+
+
+_GUID_CONSOLE_DISPLAY_STATE = _GUID(
+    0x6FE69556, 0x704A, 0x47A0,
+    (ctypes.c_ubyte * 8)(0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47),
+)
+_WM_POWERBROADCAST = 0x0218
+_WM_CLOSE = 0x0010
+_PBT_APMSUSPEND = 0x0004
+_PBT_APMRESUMESUSPEND = 0x0007
+_PBT_APMRESUMEAUTOMATIC = 0x0012
+_PBT_POWERSETTINGCHANGE = 0x8013
+
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+user32.RegisterClassW.argtypes = [ctypes.POINTER(_WNDCLASSW)]
+user32.RegisterClassW.restype = wintypes.ATOM
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p,
+]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.RegisterPowerSettingNotification.argtypes = [wintypes.HANDLE, ctypes.POINTER(_GUID), wintypes.DWORD]
+user32.RegisterPowerSettingNotification.restype = wintypes.HANDLE
+user32.UnregisterPowerSettingNotification.argtypes = [wintypes.HANDLE]
+user32.UnregisterPowerSettingNotification.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(_MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.TranslateMessage.argtypes = [ctypes.POINTER(_MSG)]
+user32.TranslateMessage.restype = wintypes.BOOL
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostMessageW.restype = wintypes.BOOL
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.DestroyWindow.restype = wintypes.BOOL
+user32.GetLastInputInfo.argtypes = [ctypes.POINTER(_LASTINPUTINFO)]
+user32.GetLastInputInfo.restype = wintypes.BOOL
+_kernel32 = ctypes.windll.kernel32
+_kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+_kernel32.GetTickCount.argtypes = []
+_kernel32.GetTickCount.restype = wintypes.DWORD
+
+
+def _get_user_idle_seconds() -> int:
+    try:
+        lii = _LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if user32.GetLastInputInfo(ctypes.byref(lii)):
+            now_tick = int(_kernel32.GetTickCount())
+            diff = (now_tick - int(lii.dwTime)) & 0xFFFFFFFF
+            return max(0, int(diff // 1000))
+    except Exception:
+        pass
+    return 0
+
+
+class DisplayPowerMonitor:
+    """Zero-CPU hidden Win32 window listening to WM_POWERBROADCAST display & suspend events."""
+
+    def __init__(self) -> None:
+        self.display_on: bool = True
+        self.suspended: bool = False
+        self._hwnd: int | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="DisplayPowerMonitor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._hwnd:
+            try:
+                user32.PostMessageW(self._hwnd, _WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+
+    def _run(self) -> None:
+        def wndproc(hwnd, msg, wparam, lparam):
+            if msg == _WM_POWERBROADCAST:
+                if wparam == _PBT_APMSUSPEND:
+                    self.suspended = True
+                    self.display_on = False
+                elif wparam in (_PBT_APMRESUMESUSPEND, _PBT_APMRESUMEAUTOMATIC):
+                    self.suspended = False
+                    self.display_on = True
+                elif wparam == _PBT_POWERSETTINGCHANGE and lparam:
+                    try:
+                        ps = ctypes.cast(lparam, ctypes.POINTER(_POWERBROADCAST_SETTING)).contents
+                        if ps.DataLength >= 1:
+                            state = int(ps.Data[0])
+                            # 0 = display off, 1 = on, 2 = dimmed (still awake)
+                            self.display_on = (state != 0)
+                            if state != 0:
+                                self.suspended = False
+                    except Exception:
+                        pass
+                return 1
+            if msg == _WM_CLOSE:
+                user32.DestroyWindow(hwnd)
+                return 0
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        self._cb = _WNDPROC(wndproc)  # keep reference alive for thread lifetime
+        hinst = _kernel32.GetModuleHandleW(None)
+        cls_name = f"ShieldDeckPowerMon_{os.getpid()}"
+        wc = _WNDCLASSW()
+        wc.lpfnWndProc = self._cb
+        wc.hInstance = hinst
+        wc.lpszClassName = cls_name
+        user32.RegisterClassW(ctypes.byref(wc))
+        # Hidden top-level window (not HWND_MESSAGE) so Windows delivers WM_POWERBROADCAST
+        hwnd = user32.CreateWindowExW(0, cls_name, cls_name, 0, 0, 0, 0, 0, None, None, hinst, None)
+        if not hwnd:
+            return
+        self._hwnd = hwnd
+        hnotif = user32.RegisterPowerSettingNotification(hwnd, ctypes.byref(_GUID_CONSOLE_DISPLAY_STATE), 0)
+        msg = _MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), hwnd, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if hnotif:
+                try:
+                    user32.UnregisterPowerSettingNotification(hnotif)
+                except Exception:
+                    pass
+            self._hwnd = None
+
+
 class AudioBridge:
     """Supervises isolated single-threaded audio_worker.py + system telemetry + ADB reverse tunnel."""
 
@@ -662,7 +849,10 @@ class AudioBridge:
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._proc_lock = threading.Lock()
-        self._telemetry: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu_temp": None, "gpu_util": None, "sheldon_online": None}
+        self._discord_last_peak_ts: float | None = None
+        self._display = DisplayPowerMonitor()
+        self._screen_locked: bool = False
+        self._telemetry: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu_temp": None, "gpu_util": None, "sheldon_online": None, "desk_awake": True}
         self._state: dict[str, Any] = {
             "ts": 0.0,
             "channels": [],
@@ -673,12 +863,14 @@ class AudioBridge:
         }
 
     def start(self) -> None:
+        self._display.start()
         threading.Thread(target=self._run_worker, name="AudioWorkerSupervisor", daemon=True).start()
         threading.Thread(target=self._run_telemetry, name="TelemetryPoller", daemon=True).start()
         threading.Thread(target=self._run_adb_tunnel, name="AdbReverseKeeper", daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._display.stop()
         with self._proc_lock:
             if self._proc and self._proc.poll() is None:
                 try:
@@ -690,10 +882,18 @@ class AudioBridge:
         with self._lock:
             st = dict(self._state)
             tele = dict(self._telemetry)
-            # Push live DiscordMicBridge & Voice Prompt state on every 15Hz WS tick (instant LED response!)
+            # Push live DiscordMicBridge, Voice Prompt & Display/Sleep state on every 15Hz WS tick
             tele["discord_mic_bridge"] = mic_bridge.active
             tele["discord_mic_muted"] = mic_bridge.muted
             tele["voice_agy_status"] = mic_bridge.voice_status
+            disp_on = bool(self._display.display_on) and not bool(self._display.suspended)
+            tele["display_on"] = disp_on
+            tele["screen_locked"] = bool(self._screen_locked)
+            tele["desk_awake"] = disp_on and not bool(self._screen_locked)
+            if self._discord_last_peak_ts is not None:
+                tele["discord_audio_age_s"] = round(max(0.0, time.monotonic() - self._discord_last_peak_ts), 1)
+            else:
+                tele["discord_audio_age_s"] = None
             st["telemetry"] = tele
             return st
 
@@ -733,6 +933,10 @@ class AudioBridge:
                         continue
                     try:
                         data = json.loads(line)
+                        for ch in data.get("channels", ()):
+                            if ch.get("id") == "discord" and float(ch.get("peak") or 0.0) >= 0.015:
+                                self._discord_last_peak_ts = time.monotonic()
+                                break
                         with self._lock:
                             self._state = data
                     except Exception:
@@ -750,15 +954,54 @@ class AudioBridge:
         prev_net = psutil.net_io_counters()
         prev_ts = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        tick_n = 0
+        top_procs: list[dict[str, Any]] = []
+        disk_free_gb = None
+        disk_total_gb = None
+        disk_pct = None
+        sheldon_models: list[str] = []
         while not self._stop.is_set():
             cpu = int(round(psutil.cpu_percent(interval=None)))
-            ram = int(round(psutil.virtual_memory().percent))
+            vm = psutil.virtual_memory()
+            ram = int(round(vm.percent))
+            ram_used_gb = round((vm.total - vm.available) / (1024 ** 3), 1)
+            ram_total_gb = round(vm.total / (1024 ** 3), 1)
+            uptime_h = round(max(0.0, (time.time() - psutil.boot_time()) / 3600.0), 1)
             now_ts = time.monotonic()
             cur_net = psutil.net_io_counters()
             dt = max(0.5, now_ts - prev_ts)
             net_down_mbps = round(max(0.0, (cur_net.bytes_recv - prev_net.bytes_recv) * 8.0 / dt / 1_000_000.0), 1)
             net_up_mbps = round(max(0.0, (cur_net.bytes_sent - prev_net.bytes_sent) * 8.0 / dt / 1_000_000.0), 1)
             prev_net, prev_ts = cur_net, now_ts
+
+            if tick_n % 4 == 0:
+                try:
+                    du = psutil.disk_usage(os.path.splitdrive(str(BASE_DIR))[0] + "\\")
+                    disk_free_gb = int(round(du.free / (1024 ** 3)))
+                    disk_total_gb = int(round(du.total / (1024 ** 3)))
+                    disk_pct = int(round(du.percent))
+                except Exception:
+                    pass
+                try:
+                    agg: dict[str, dict[str, float]] = {}
+                    for p in psutil.process_iter(["name", "memory_info", "cpu_percent"]):
+                        nm = p.info.get("name") or ""
+                        if not nm or nm.lower() in ("system idle process", "system", "registry", "memory compression"):
+                            continue
+                        mi = p.info.get("memory_info")
+                        mb = (mi.rss / (1024 * 1024)) if mi else 0.0
+                        cp = float(p.info.get("cpu_percent") or 0.0)
+                        slot = agg.setdefault(nm, {"mb": 0.0, "cpu": 0.0})
+                        slot["mb"] += mb
+                        slot["cpu"] += cp
+                    ranked = sorted(agg.items(), key=lambda kv: kv[1]["mb"], reverse=True)[:5]
+                    top_procs = [
+                        {"name": k.rsplit(".", 1)[0][:16], "ram_mb": int(round(v["mb"])), "cpu": round(v["cpu"], 1)}
+                        for k, v in ranked
+                    ]
+                except Exception:
+                    pass
+
             gpu_temp = None
             gpu_util = None
             gpu_power = None
@@ -791,15 +1034,45 @@ class AudioBridge:
                         sheldon_online = True
                 except Exception:
                     sheldon_online = False
+            # Strictly passive check: query Sheldon's llama-swap ONLY when Sheldon is already online (never wakes)
+            if sheldon_online and sh_host and tick_n % 4 == 0:
+                try:
+                    run_data = _fetch_json_url(f"http://{sh_host}:11434/running", timeout=0.5)
+                    items = run_data.get("running", []) if isinstance(run_data, dict) else []
+                    sheldon_models = [str(m.get("model", ""))[:22] for m in items if isinstance(m, dict) and m.get("model")][:3]
+                except Exception:
+                    sheldon_models = []
+            elif not sheldon_online:
+                sheldon_models = []
+
+            screen_locked = False
+            try:
+                for p in psutil.process_iter(["name"]):
+                    if (p.info.get("name") or "").lower() == "logonui.exe":
+                        screen_locked = True
+                        break
+            except Exception:
+                pass
+            self._screen_locked = screen_locked
+            user_idle_s = _get_user_idle_seconds()
+
             self._telemetry = {
                 "cpu": cpu, "ram": ram,
+                "ram_used_gb": ram_used_gb, "ram_total_gb": ram_total_gb,
+                "disk_free_gb": disk_free_gb, "disk_total_gb": disk_total_gb, "disk_pct": disk_pct,
+                "uptime_h": uptime_h, "top_procs": top_procs,
                 "gpu_temp": gpu_temp, "gpu_util": gpu_util,
                 "gpu_power": gpu_power, "gpu_vram_used": gpu_vram_used, "gpu_vram_total": gpu_vram_total,
                 "net_down_mbps": net_down_mbps, "net_up_mbps": net_up_mbps,
-                "sheldon_online": sheldon_online,
+                "sheldon_online": sheldon_online, "sheldon_models": sheldon_models,
                 "discord_mic_bridge": mic_bridge.active,
                 "discord_mic_muted": mic_bridge.muted,
+                "display_on": bool(self._display.display_on) and not bool(self._display.suspended),
+                "screen_locked": screen_locked,
+                "desk_awake": bool(self._display.display_on) and not bool(self._display.suspended) and not screen_locked,
+                "user_idle_s": user_idle_s,
             }
+            tick_n += 1
             self._stop.wait(2.5)
 
     def _run_adb_tunnel(self) -> None:
@@ -1005,6 +1278,20 @@ def read_windows_clipboard_text() -> str:
 engine = AudioBridge()
 
 
+def _yt_media_gain() -> float:
+    snap = engine.snapshot()
+    chs = {c.get("id"): c for c in snap.get("channels", ())}
+    master = chs.get("master", {})
+    media = chs.get("media", {})
+    if master.get("muted") or media.get("muted"):
+        return 0.0
+    pos = max(0.0, min(1.0, float(media.get("volume", 0.85))))
+    return pos ** 1.8
+
+
+yt_engine = yt_player.YouTubePiPEngine(_yt_media_gain)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     engine.start()
@@ -1012,14 +1299,32 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        yt_engine.stop()
         mic_bridge.stop()
         engine.stop()
 
 
+_ALLOWED_ORIGIN_RE = re.compile(
+    r"^(?:chrome-extension://[a-z0-9]+|moz-extension://[a-z0-9-]+|"
+    r"https?://(?:127\.0\.0\.1|localhost|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.\d{1,3}\.\d{1,3}\.\d{1,3}|[\w-]+\.local)(?::\d+)?)$",
+    re.IGNORECASE,
+)
+
 app = FastAPI(title="Hyperion Shield Deck", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _origin_guard(request: Request, call_next):
+    # Reject cross-site browser requests (including preflight-free POSTs) while keeping local UI and extensions working.
+    origin = request.headers.get("origin")
+    if origin and not _ALLOWED_ORIGIN_RE.match(origin):
+        return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=_ALLOWED_ORIGIN_RE.pattern,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1036,7 +1341,7 @@ async def api_state():
 
 
 # ---------------------------------------------------------------------------
-# Live World Feed Cache (ISS Orbit, Boston Weather, Overhead Flights) + Starforge Save
+# Live World Feed Cache (ISS Orbit, Boston Weather, Overhead Flights, METAR, MBTA)
 # ---------------------------------------------------------------------------
 STARFORGE_FILE = BASE_DIR / "starforge_save.json"
 _live_lock = threading.Lock()
@@ -1044,7 +1349,137 @@ _live_cache: dict[str, Any] = {
     "iss": None, "iss_ts": 0.0, "iss_trail": [],
     "weather": None, "weather_ts": 0.0,
     "flights": None, "flights_ts": 0.0,
+    "metar": None, "metar_ts": 0.0,
+    "mbta": None, "mbta_ts": 0.0,
 }
+_route_cache: dict[str, tuple[float, dict[str, str]]] = {}
+
+_AIRLINE_ICAO: dict[str, str] = {
+    "DAL": "Delta", "JBU": "JetBlue", "AAL": "American", "UAL": "United", "SWA": "Southwest",
+    "KAP": "Cape Air", "RPA": "Republic", "EDV": "Endeavor (DL)", "ENY": "Envoy (AA)",
+    "JIA": "PSA (AA)", "SKW": "SkyWest", "ASH": "Mesa", "PDT": "Piedmont (AA)",
+    "NKS": "Spirit", "FFT": "Frontier", "ASA": "Alaska", "HAL": "Hawaiian", "SCX": "Sun Country",
+    "MXY": "Breeze", "VXP": "Avelo", "GJS": "GoJet", "AWI": "Air Wisconsin",
+    "ACA": "Air Canada", "JZA": "Air Canada Jazz", "POE": "Porter", "WJA": "WestJet", "TSC": "Air Transat",
+    "BAW": "British Airways", "VIR": "Virgin Atlantic", "AFR": "Air France", "DLH": "Lufthansa",
+    "KLM": "KLM", "EIN": "Aer Lingus", "ICE": "Icelandair", "TAP": "TAP Portugal", "SWR": "Swiss",
+    "IBE": "Iberia", "SAS": "SAS", "ITY": "ITA Airways", "AZA": "ITA Airways", "THY": "Turkish",
+    "UAE": "Emirates", "QTR": "Qatar", "ETD": "Etihad", "ELY": "El Al", "CPA": "Cathay Pacific",
+    "JAL": "Japan Airlines", "ANA": "ANA", "KAL": "Korean Air", "HVN": "Vietnam Air", "AAR": "Asiana",
+    "AVA": "Avianca", "CMP": "Copa", "LAN": "LATAM", "AMX": "Aeromexico",
+    "FDX": "FedEx", "UPS": "UPS", "GTI": "Atlas Air", "ABX": "ABX Air", "ATN": "Air Transport",
+    "AMF": "Ameriflight", "WIG": "Wiggins Air", "MTN": "Mountain Air",
+    "EJA": "NetJets", "LXJ": "Flexjet", "XOJ": "XOJet", "TMC": "Travel Mgmt", "VJA": "VistaJet",
+    "GAJ": "Wheels Up", "TWY": "Solairus", "RCH": "USAF AMC", "PAT": "US Army", "CNV": "US Navy",
+}
+
+_AIRCRAFT_MODEL: dict[str, str] = {
+    "A20N": "A320neo", "A21N": "A321neo", "A319": "Airbus A319", "A320": "Airbus A320", "A321": "Airbus A321",
+    "A332": "A330-200", "A333": "A330-300", "A339": "A330neo", "A343": "A340-300", "A359": "A350-900",
+    "A35K": "A350-1000", "A388": "Airbus A380", "BCS1": "A220-100", "BCS3": "A220-300",
+    "B712": "Boeing 717", "B737": "737-700", "B738": "737-800", "B739": "737-900",
+    "B38M": "737 MAX 8", "B39M": "737 MAX 9", "B744": "Boeing 747", "B748": "747-8",
+    "B752": "757-200", "B753": "757-300", "B762": "767-200", "B763": "767-300", "B764": "767-400",
+    "B772": "777-200", "B77L": "777-200LR", "B77W": "777-300ER", "B788": "787-8", "B789": "787-9", "B78X": "787-10",
+    "E170": "Embraer E170", "E75L": "Embraer E175", "E75S": "Embraer E175", "E190": "Embraer E190",
+    "E145": "ERJ-145", "CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJ9": "CRJ-900", "DH8D": "Dash 8 Q400",
+    "C402": "Cessna 402", "C208": "Caravan", "C172": "Cessna 172", "C182": "Cessna 182",
+    "P28A": "Piper PA-28", "SR22": "Cirrus SR22", "PC12": "Pilatus PC-12", "BE99": "Beech 99",
+    "B350": "King Air 350", "C25A": "Citation CJ2", "C25B": "Citation CJ3", "C56X": "Citation Excel",
+    "C68A": "Citation Lat", "CL35": "Challenger 350", "CL60": "Challenger 600", "GLF5": "Gulfstream G550",
+    "GLF6": "Gulfstream G650", "GLEX": "Global Express", "F900": "Falcon 900", "E55P": "Phenom 300",
+    "EC45": "H145 Heli", "EC35": "H135 Heli", "B06": "Bell 206", "B407": "Bell 407",
+    "B429": "Bell 429", "S76": "Sikorsky S-76", "A139": "AW139 Heli", "R44": "Robinson R44",
+    "C17": "C-17 Globemstr", "C130": "C-130 Hercules", "C30J": "C-130J", "KC35": "KC-135 Tanker", "H60": "Black Hawk",
+}
+
+_COMMERCIAL_CS_RE = re.compile(r"^[A-Z]{3}\d[A-Z0-9]{0,4}$")
+
+
+def _short_airline(name: str) -> str:
+    if not name:
+        return ""
+    overrides = {
+        "British Airways": "British Airways",
+        "Virgin Atlantic Airways": "Virgin Atlantic",
+        "Qatar Airways": "Qatar Airways",
+        "Etihad Airways": "Etihad Airways",
+        "Turkish Airlines": "Turkish Air",
+        "JetBlue Airways": "JetBlue",
+        "Delta Air Lines": "Delta",
+        "American Airlines": "American",
+        "United Airlines": "United",
+        "Southwest Airlines": "Southwest",
+        "Alaska Airlines": "Alaska",
+        "Spirit Airlines": "Spirit",
+        "Frontier Airlines": "Frontier",
+        "Hawaiian Airlines": "Hawaiian",
+        "Republic Airways": "Republic",
+    }
+    if name in overrides:
+        return overrides[name]
+    for suffix in (" Air Lines", " International", " Aviation", " Commuter"):
+        if name.endswith(suffix) and len(name) > len(suffix) + 2:
+            name = name[:-len(suffix)]
+    return name.strip()[:16]
+
+
+def _lookup_flight_route(callsign: str, allow_net: bool) -> dict[str, str]:
+    now = time.time()
+    cached = _route_cache.get(callsign)
+    if cached and (now - cached[0]) < 7200.0:
+        return cached[1]
+    if not allow_net or not _COMMERCIAL_CS_RE.match(callsign):
+        return {}
+    info: dict[str, str] = {}
+    try:
+        d = _fetch_json_url(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=1.8)
+        fr = (d.get("response") or {}).get("flightroute") if isinstance(d, dict) else None
+        if isinstance(fr, dict):
+            al = (fr.get("airline") or {}).get("name") or ""
+            orig = fr.get("origin") or {}
+            dest = fr.get("destination") or {}
+            o_iata = str(orig.get("iata_code") or orig.get("icao_code") or "").strip()
+            d_iata = str(dest.get("iata_code") or dest.get("icao_code") or "").strip()
+            if al:
+                info["airline"] = _short_airline(str(al))
+            if o_iata and d_iata:
+                info["route"] = f"{o_iata}→{d_iata}"
+                info["origin_city"] = str(orig.get("municipality") or o_iata)[:16]
+                info["dest_city"] = str(dest.get("municipality") or d_iata)[:16]
+    except Exception:
+        pass
+    if len(_route_cache) > 320:
+        _route_cache.clear()
+    _route_cache[callsign] = (now, info)
+    return info
+
+
+def _parse_mbta_departures(items: list[dict[str, Any]], line_label: str, dir_map: dict[int, str], live: bool) -> list[dict[str, Any]]:
+    now_dt = datetime.now(timezone.utc)
+    out: list[dict[str, Any]] = []
+    for row in items:
+        attrs = row.get("attributes") or {}
+        dep = attrs.get("departure_time") or attrs.get("arrival_time")
+        if not dep:
+            continue
+        try:
+            dt_obj = datetime.fromisoformat(str(dep))
+            mins = int(round((dt_obj.astimezone(timezone.utc) - now_dt).total_seconds() / 60.0))
+        except Exception:
+            continue
+        if mins < -1 or mins > 180:
+            continue
+        did = int(attrs.get("direction_id") if attrs.get("direction_id") is not None else 0)
+        out.append({
+            "line": line_label,
+            "dir": dir_map.get(did, "INBOUND" if did == 1 else "OUTBOUND"),
+            "mins": max(0, mins),
+            "time_str": dt_obj.strftime("%H:%M"),
+            "live": live,
+            "status": str(attrs.get("status") or ""),
+        })
+    return out
 
 _WMO_TEXT = {
     0: "CLEAR SKY", 1: "MOSTLY CLEAR", 2: "PARTLY CLOUDY", 3: "OVERCAST",
@@ -1083,6 +1518,8 @@ def _refresh_live_desk() -> dict[str, Any]:
         need_iss = (now - _live_cache["iss_ts"]) > 10.0
         need_weather = (now - _live_cache["weather_ts"]) > 600.0
         need_flights = (now - _live_cache["flights_ts"]) > 15.0
+        need_metar = (now - _live_cache["metar_ts"]) > 600.0
+        need_mbta = (now - _live_cache["mbta_ts"]) > 45.0
 
     if need_iss:
         try:
@@ -1157,14 +1594,44 @@ def _refresh_live_desk() -> dict[str, Any]:
                     ground_cnt += 1
                     continue
                 dist = _haversine_nm(lat, lon, float(alat), float(alon))
-                callsign = str(a.get("flight") or a.get("r") or a.get("hex") or "UNKN").strip()
+                callsign = str(a.get("flight") or a.get("r") or a.get("hex") or "UNKN").strip().upper()
+                raw_type = str(a.get("t") or "---").strip().upper()[:6]
+                cat = str(a.get("category") or "").upper()
+                db_flags = int(a.get("dbFlags") or 0)
+                is_mil = bool(db_flags & 1)
+                is_heli = cat == "A7" or raw_type in ("EC45", "EC35", "B06", "B407", "B429", "S76", "A139", "R44", "H60")
+                is_heavy = cat in ("A4", "A5")
+                prefix = callsign[:3]
+                airline = _AIRLINE_ICAO.get(prefix, "")
+                if not airline:
+                    if is_mil:
+                        airline = "Military"
+                    elif is_heli:
+                        airline = "Helicopter"
+                    elif callsign.startswith("N") and len(callsign) >= 4 and callsign[1].isdigit():
+                        airline = "Private / GA"
+                    else:
+                        airline = prefix if len(prefix) == 3 and prefix.isalpha() else "Aircraft"
+                model = _AIRCRAFT_MODEL.get(raw_type, raw_type)
                 parsed.append({
                     "callsign": callsign[:10],
-                    "type": str(a.get("t") or "---")[:6],
+                    "hex": str(a.get("hex") or "").upper()[:8],
+                    "reg": str(a.get("r") or "").strip().upper()[:10],
+                    "type": raw_type,
+                    "model": model,
+                    "airline": airline,
+                    "route": "",
+                    "origin_city": "",
+                    "dest_city": "",
                     "alt": int(alt),
+                    "baro_rate": int(round(float(a.get("baro_rate") or 0))),
                     "ground": False,
                     "gs": int(round(float(a.get("gs") or 0))),
                     "track": int(round(float(a.get("track") or 0))),
+                    "category": cat,
+                    "military": is_mil,
+                    "heli": is_heli,
+                    "heavy": is_heavy,
                     "dist_nm": round(dist, 1),
                     "lat": round(float(alat), 4),
                     "lon": round(float(alon), 4),
@@ -1172,7 +1639,26 @@ def _refresh_live_desk() -> dict[str, Any]:
             parsed.sort(key=lambda x: x["dist_nm"])
             near_air = sum(1 for x in parsed if x["dist_nm"] <= 38.0)
             range_nm = 40 if near_air >= 3 else 100
-            in_scope = [x for x in parsed if x["dist_nm"] <= range_nm]
+            in_scope = [x for x in parsed if x["dist_nm"] <= range_nm][:16]
+
+            # Enrich top visible commercial flights with cached origin->destination routes (max 5 net lookups/cycle)
+            net_budget = 5
+            for item in in_scope[:10]:
+                cs = item["callsign"]
+                is_cached = cs in _route_cache and (now - _route_cache[cs][0]) < 7200.0
+                allow = is_cached or (net_budget > 0 and bool(_COMMERCIAL_CS_RE.match(cs)))
+                if not allow:
+                    continue
+                if not is_cached:
+                    net_budget -= 1
+                rt = _lookup_flight_route(cs, allow_net=not is_cached)
+                if rt.get("airline"):
+                    item["airline"] = rt["airline"]
+                if rt.get("route"):
+                    item["route"] = rt["route"]
+                    item["origin_city"] = rt.get("origin_city", "")
+                    item["dest_city"] = rt.get("dest_city", "")
+
             with _live_lock:
                 _live_cache["flights"] = {
                     "count": len(parsed) + ground_cnt,
@@ -1180,12 +1666,87 @@ def _refresh_live_desk() -> dict[str, Any]:
                     "ground": ground_cnt,
                     "range_nm": range_nm,
                     "home": [lat, lon],
-                    "aircraft": in_scope[:16],
+                    "aircraft": in_scope,
                 }
                 _live_cache["flights_ts"] = now
         except Exception:
             with _live_lock:
                 _live_cache["flights_ts"] = now - 8.0
+
+    if need_metar:
+        try:
+            station = str(cfg.get("metar_station", "KBOS")).upper()
+            m_arr = _fetch_json_url(f"https://aviationweather.gov/api/data/metar?ids={station}&format=json", timeout=3.5)
+            if isinstance(m_arr, list) and m_arr:
+                m = m_arr[0]
+                wdir = m.get("wdir")
+                wspd = m.get("wspd") or 0
+                wgst = m.get("wgst")
+                wind_str = f"{wdir}° {wspd}" + (f"G{wgst}" if wgst else "") + "kt" if wdir is not None else f"{wspd}kt"
+                clouds = m.get("clouds") or []
+                ceil_str = "CLR"
+                if clouds and isinstance(clouds, list):
+                    c0 = clouds[0]
+                    cov = c0.get("cover", "CLR")
+                    base = c0.get("base")
+                    ceil_str = f"{cov} {int(base):,}ft" if base else str(cov)
+                altim_hpa = m.get("altim")
+                altim_inhg = round(float(altim_hpa) * 0.02953, 2) if altim_hpa else None
+                with _live_lock:
+                    _live_cache["metar"] = {
+                        "station": station,
+                        "flt_cat": str(m.get("fltCat") or "VFR").upper(),
+                        "wind": wind_str,
+                        "visib": f"{m.get('visib', '10+')} SM",
+                        "ceiling": ceil_str,
+                        "altim": f"{altim_inhg:.2f}\"" if altim_inhg else "--",
+                        "temp_c": m.get("temp"),
+                        "dewp_c": m.get("dewp"),
+                        "raw": str(m.get("rawOb") or "")[:92],
+                    }
+                    _live_cache["metar_ts"] = now
+        except Exception:
+            with _live_lock:
+                _live_cache["metar_ts"] = now - 540.0
+
+    if need_mbta:
+        try:
+            ol_stop = str(cfg.get("mbta_orange_stop", "place-dwnxg"))
+            cr_stop = str(cfg.get("mbta_cr_stop", "place-north"))
+            ol_data = _fetch_json_url(
+                f"https://api-v3.mbta.com/predictions?filter[stop]={ol_stop}&filter[route]=Orange&filter[direction_id]=0&sort=departure_time&page[limit]=5",
+                timeout=3.5,
+            )
+            orange_deps = _parse_mbta_departures(ol_data.get("data", []), "ORANGE", {0: "FOREST HILLS", 1: "OAK GROVE"}, live=True)[:4]
+
+            cr_pred = _fetch_json_url(
+                f"https://api-v3.mbta.com/predictions?filter[stop]={cr_stop}&filter[route]=CR-Haverhill&sort=departure_time&page[limit]=6",
+                timeout=3.5,
+            )
+            cr_deps = _parse_mbta_departures(cr_pred.get("data", []), "HAVERHILL", {1: "TO BOSTON", 0: "OUTBOUND"}, live=True)
+            if len(cr_deps) < 3:
+                hm = datetime.now().strftime("%H:%M")
+                cr_sched = _fetch_json_url(
+                    f"https://api-v3.mbta.com/schedules?filter[stop]={cr_stop}&filter[route]=CR-Haverhill&filter[min_time]={hm}&sort=departure_time&page[limit]=6",
+                    timeout=3.5,
+                )
+                seen_keys = {(d["dir"], d["time_str"]) for d in cr_deps}
+                for sd_item in _parse_mbta_departures(cr_sched.get("data", []), "HAVERHILL", {1: "TO BOSTON", 0: "OUTBOUND"}, live=False):
+                    if (sd_item["dir"], sd_item["time_str"]) not in seen_keys:
+                        cr_deps.append(sd_item)
+                        seen_keys.add((sd_item["dir"], sd_item["time_str"]))
+            cr_deps.sort(key=lambda x: x["mins"])
+            with _live_lock:
+                _live_cache["mbta"] = {
+                    "orange_station": str(cfg.get("mbta_orange_label", "DOWNTOWN CROSSING")).upper(),
+                    "orange": orange_deps,
+                    "cr_station": str(cfg.get("mbta_cr_label", "NORTH STATION")).upper(),
+                    "commuter": cr_deps[:4],
+                }
+                _live_cache["mbta_ts"] = now
+        except Exception:
+            with _live_lock:
+                _live_cache["mbta_ts"] = now - 30.0
 
     with _live_lock:
         return {
@@ -1194,6 +1755,8 @@ def _refresh_live_desk() -> dict[str, Any]:
             "iss_trail": list(_live_cache["iss_trail"]),
             "weather": _live_cache["weather"],
             "flights": _live_cache["flights"],
+            "metar": _live_cache["metar"],
+            "mbta": _live_cache["mbta"],
             "ts": int(now),
         }
 
@@ -1399,6 +1962,85 @@ async def api_clipboard_yt():
     return {"video_id": vid, "raw": clip[:120] if vid else ""}
 
 
+async def _broadcast_ws_event(payload: dict[str, Any]) -> int:
+    msg = json.dumps(payload)
+    dead = []
+    for client in list(_ws_clients):
+        try:
+            lock = _ws_locks.get(client)
+            if lock:
+                async with lock:
+                    await client.send_text(msg)
+            else:
+                await client.send_text(msg)
+        except Exception:
+            dead.append(client)
+    for d in dead:
+        _ws_clients.discard(d)
+        _ws_locks.pop(d, None)
+    return len(_ws_clients)
+
+
+@app.post("/api/yt/handoff")
+async def api_yt_handoff(body: dict[str, Any]):
+    url = str(body.get("url") or body.get("video_id") or "").strip()
+    if body.get("from_clipboard") and not url:
+        url = await asyncio.to_thread(read_windows_clipboard_text)
+    if not url:
+        raise HTTPException(status_code=400, detail="Missing YouTube URL")
+    start_s = float(body.get("t") or body.get("start") or 0.0)
+    title_hint = str(body.get("title") or "")
+    audio_mode = body.get("audio_mode")
+    try:
+        sess = await asyncio.to_thread(
+            yt_engine.resolve_and_start,
+            url,
+            start_s,
+            title_hint,
+            audio_mode if audio_mode in ("tablet", "pc") else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    notified = await _broadcast_ws_event({"event": "yt_handoff", "session": sess})
+    return JSONResponse({"ok": True, "session": sess, "notified": notified})
+
+
+@app.get("/api/yt/state")
+async def api_yt_state():
+    return JSONResponse(yt_engine.full_state())
+
+
+@app.post("/api/yt/control")
+async def api_yt_control(body: dict[str, Any]):
+    action = str(body.get("action") or "").strip()
+    pos = body.get("pos")
+    mode = body.get("mode")
+    res = await asyncio.to_thread(yt_engine.control, action, pos, mode)
+    if action == "send_back" and res.get("ok") and res.get("resume_url"):
+        webbrowser.open(res["resume_url"])
+        await _broadcast_ws_event({"event": "yt_stop"})
+    elif action == "stop":
+        await _broadcast_ws_event({"event": "yt_stop"})
+    return JSONResponse(res)
+
+
+@app.get("/api/yt/media/{sid}/{kind}")
+async def api_yt_media(sid: str, kind: str, request: Request):
+    if kind not in ("video", "audio"):
+        raise HTTPException(status_code=400, detail="Invalid media kind")
+    sess = yt_engine.get_session(sid)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session expired")
+    range_hdr = request.headers.get("range")
+    try:
+        status, headers, stream_iter = await asyncio.to_thread(
+            yt_player.open_upstream_range, sess, kind, range_hdr
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Upstream media error: {exc}")
+    return StreamingResponse(stream_iter, status_code=status, headers=headers)
+
+
 @app.get("/api/window_frame/{hwnd}")
 async def api_window_frame(hwnd: int, max_w: int = 1280, crop: str = "none"):
     frame = await asyncio.to_thread(capture_window_jpeg, hwnd, max_w, 76, crop)
@@ -1433,29 +2075,34 @@ async def stream_window(hwnd: int, fps: int = 16, max_w: int = 1120):
 
 
 _ws_clients: set[WebSocket] = set()
+_ws_locks: dict[WebSocket, asyncio.Lock] = {}
 
 
 @app.post("/api/reload_clients")
 async def api_reload_clients():
-    dead = []
-    for client in list(_ws_clients):
-        try:
-            await client.send_text(json.dumps({"event": "reload"}))
-        except Exception:
-            dead.append(client)
-    for d in dead:
-        _ws_clients.discard(d)
-    return {"ok": True, "notified": len(_ws_clients)}
+    notified = await _broadcast_ws_event({"event": "reload"})
+    return {"ok": True, "notified": notified}
 
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    origin = ws.headers.get("origin")
+    if origin and not _ALLOWED_ORIGIN_RE.match(origin):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     _ws_clients.add(ws)
+    lock = asyncio.Lock()
+    _ws_locks[ws] = lock
 
     async def sender():
         while True:
-            await ws.send_text(json.dumps(engine.snapshot()))
+            snap = engine.snapshot()
+            yt_st = yt_engine.active_ws_state()
+            if yt_st is not None:
+                snap["yt_state"] = yt_st
+            async with lock:
+                await ws.send_text(json.dumps(snap))
             await asyncio.sleep(0.065)
 
     async def receiver():
@@ -1487,6 +2134,7 @@ async def ws_endpoint(ws: WebSocket):
         recv_task.cancel()
     finally:
         _ws_clients.discard(ws)
+        _ws_locks.pop(ws, None)
 
 
 if STATIC_DIR.exists():

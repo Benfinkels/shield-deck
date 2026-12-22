@@ -94,6 +94,7 @@ MEDIA_PROCS = {
 IGNORE_GAME_PROCS = {
     "system", "audiodg.exe", "svchost.exe", "shellexperiencehost.exe",
     "searchhost.exe", "explorer.exe", "nvidia broadcast.exe", "nvcontainer.exe",
+    "python.exe", "pythonw.exe", "textinputhost.exe", "applicationframehost.exe",
 }
 LAUNCHER_PROCS = {
     "steam.exe", "steamwebhelper.exe", "battle.net.exe", "epicgameslauncher.exe",

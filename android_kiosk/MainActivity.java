@@ -5,8 +5,10 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -22,6 +24,55 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler();
     private String lanUrl = "";
     private boolean tryLan = false;
+    private int retryCount = 0;
+    private boolean isAwake = true;
+
+    private class DeckBridge {
+        @JavascriptInterface
+        public void setAwake(boolean awake) {
+            applyAwakeState(awake);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyAwakeState(final boolean awake) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                boolean wasAwake = isAwake;
+                isAwake = awake;
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                if (awake) {
+                    getWindow().addFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    );
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                    getWindow().setAttributes(lp);
+                    hideSystemUI();
+                    if (!wasAwake) {
+                        try {
+                            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                            if (pm != null) {
+                                PowerManager.WakeLock wl = pm.newWakeLock(
+                                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                                    "shielddeck:wake"
+                                );
+                                wl.acquire(3000L);
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                } else {
+                    getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    );
+                    lp.screenBrightness = 0.01f;
+                    getWindow().setAttributes(lp);
+                }
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,8 +100,15 @@ public class MainActivity extends Activity {
         ws.setLoadWithOverviewMode(true);
         ws.setBuiltInZoomControls(false);
         ws.setDisplayZoomControls(false);
+        webView.addJavascriptInterface(new DeckBridge(), "AndroidDeck");
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                retryCount = 0;
+                applyAwakeState(true);
+            }
+
             @Override
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) {
@@ -77,6 +135,11 @@ public class MainActivity extends Activity {
     }
 
     private void scheduleRetry() {
+        retryCount++;
+        if (retryCount >= 6) {
+            applyAwakeState(false);
+        }
+        long delayMs = retryCount >= 6 ? 8000L : 2200L;
         handler.removeCallbacksAndMessages(null);
         handler.postDelayed(new Runnable() {
             @Override
@@ -88,7 +151,7 @@ public class MainActivity extends Activity {
                     webView.loadUrl(URL_USB);
                 }
             }
-        }, 2200);
+        }, delayMs);
     }
 
     @Override

@@ -33,6 +33,19 @@
   var activeDragCount = 0;
   var ws = null;
   var wsConnected = false;
+  var deskPowerSave = false;
+  var fxLoopRunning = false;
+  var wsDisconnectTimer = null;
+  var manualWakeUntil = 0;
+
+  // Native YouTube PiP state (zero mirroring, switchable Tablet <-> Focusrite PC audio)
+  var ytSession = null;
+  var ytAudioMode = "tablet";
+  var ytPaused = false;
+  var ytSyncTimer = null;
+  var ytLastSnapAt = 0;
+  var ytScrubbing = false;
+  var ytLastPcClock = null;
   var castHwnd = null;
   var castFull = false;
   var castActive = false;
@@ -381,7 +394,8 @@
     if (THEMES.indexOf(themeName) === -1) return;
     currentTheme = themeName;
     localStorage.setItem("shield_deck_theme", themeName);
-    document.body.className = "theme-" + themeName;
+    var wasFs = document.body.classList.contains("video-fullscreen");
+    document.body.className = "theme-" + themeName + (wasFs ? " video-fullscreen" : "");
 
     var bgs = document.querySelectorAll(".bg-img");
     for (var i = 0; i < bgs.length; i++) {
@@ -395,10 +409,6 @@
     for (var k = 0; k < dots.length; k++) {
       dots[k].classList.toggle("active", dots[k].getAttribute("data-theme") === themeName);
     }
-    var gTitle = document.getElementById("gaugeTitle");
-    if (themeName === "nixie") gTitle.textContent = "ANALOG VU MONITOR";
-    else if (themeName === "ghibli") gTitle.textContent = "SPIRIT RESONANCE";
-    else gTitle.textContent = "LIVE SPECTRUM BUS";
   }
 
   function stepTheme(dir) {
@@ -448,6 +458,58 @@
         showToast("AUTO GAME THEME " + (autoThemeEnabled ? "ON" : "OFF"));
       });
     }
+
+    // 1-Tap Direct Idle Game & Command Shortcuts + Settings Popover
+    var popEl = document.getElementById("settingsPopover");
+    var setBtn = document.getElementById("btnSettings");
+    function closeSettings() {
+      if (popEl) popEl.classList.add("hidden");
+      if (setBtn) setBtn.classList.remove("active");
+    }
+    if (setBtn && popEl) {
+      setBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var open = popEl.classList.contains("hidden");
+        popEl.classList.toggle("hidden", !open);
+        setBtn.classList.toggle("active", open);
+      });
+      popEl.addEventListener("click", function (e) { e.stopPropagation(); });
+      document.addEventListener("click", closeSettings);
+    }
+
+    var rotPills = document.querySelectorAll(".rot-pill[data-rot]");
+    for (var rp = 0; rp < rotPills.length; rp++) {
+      rotPills[rp].addEventListener("click", function () {
+        var mode = this.getAttribute("data-rot");
+        if (window.LiveIdle && window.LiveIdle.setRotateMode) {
+          window.LiveIdle.setRotateMode(mode);
+          showToast("IDLE ROTATION: " + this.textContent);
+        }
+      });
+    }
+    var jumpPills = document.querySelectorAll(".scene-jump-pill[data-scene-id]");
+    for (var jp = 0; jp < jumpPills.length; jp++) {
+      jumpPills[jp].addEventListener("click", function () {
+        closeSettings();
+        var sid = this.getAttribute("data-scene-id");
+        if (window.LiveIdle && window.LiveIdle.enterById) window.LiveIdle.enterById(sid);
+      });
+    }
+    var qForge = document.getElementById("btnQuickForge");
+    if (qForge) qForge.addEventListener("click", function () {
+      closeSettings();
+      if (window.LiveIdle && window.LiveIdle.enterById) window.LiveIdle.enterById("starforge");
+    });
+    var qDungeon = document.getElementById("btnQuickDungeon");
+    if (qDungeon) qDungeon.addEventListener("click", function () {
+      closeSettings();
+      if (window.LiveIdle && window.LiveIdle.enterById) window.LiveIdle.enterById("dungeon");
+    });
+    var teleEl = document.getElementById("teleStrip");
+    if (teleEl) teleEl.addEventListener("click", function () {
+      closeSettings();
+      if (window.LiveIdle && window.LiveIdle.enterById) window.LiveIdle.enterById("command");
+    });
 
     // Channel mute buttons (both full mixer & split-mode mini rows)
     var mutes = document.querySelectorAll("[data-mute]");
@@ -594,47 +656,83 @@
     document.getElementById("btnFitMode").addEventListener("click", function () {
       castFill = !castFill;
       document.getElementById("castStreamImg").classList.toggle("fill-mode", castFill);
+      document.getElementById("ytNativeVideo").classList.toggle("fill-mode", castFill);
       this.textContent = castFill ? "FILL" : "FIT";
     });
     document.getElementById("btnCastFull").addEventListener("click", function () {
       castFull = !castFull;
       document.getElementById("castView").classList.toggle("fullscreen", castFull);
+      document.body.classList.toggle("video-fullscreen", castFull);
       this.textContent = castFull ? "SPLIT" : "FULL";
+      revealCastChrome();
     });
-    document.getElementById("castVideoPane").addEventListener("click", function () {
-      var bar = document.getElementById("castOverlayBar");
-      bar.classList.remove("fade");
-      clearTimeout(castOverlayTimer);
-      if (castFull) {
-        castOverlayTimer = setTimeout(function () { bar.classList.add("fade"); }, 3600);
-      }
-    });
-
-    // Global Horizontal Swipe to switch Themes (only when not dragging a fader!)
-    var swipeStartX = 0;
-    var swipeStartY = 0;
-    var swipeActive = false;
-    document.getElementById("app").addEventListener("touchstart", function (e) {
-      if (e.touches.length !== 1) return;
-      if (Object.keys(draggingChannels).length > 0) return;
-      var target = e.target;
-      if (target && target.closest && (target.closest(".fader-stage") || target.closest(".mini-slider-track") || target.closest("#sfxVolTrack") || target.closest(".deck-panel-card") || target.closest(".modal"))) {
+    document.getElementById("castVideoPane").addEventListener("click", function (e) {
+      if (e.target && e.target.closest && (e.target.closest(".cast-overlay-bar") || e.target.closest(".yt-control-dock"))) {
+        revealCastChrome();
         return;
       }
-      swipeActive = true;
-      swipeStartX = e.touches[0].clientX;
-      swipeStartY = e.touches[0].clientY;
-    }, { passive: true });
-
-    document.getElementById("app").addEventListener("touchend", function (e) {
-      if (!swipeActive || !e.changedTouches.length) return;
-      swipeActive = false;
-      var dx = e.changedTouches[0].clientX - swipeStartX;
-      var dy = e.changedTouches[0].clientY - swipeStartY;
-      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        stepTheme(dx < 0 ? 1 : -1);
+      var bar = document.getElementById("castOverlayBar");
+      var dock = document.getElementById("ytControlDock");
+      if (!bar.classList.contains("fade") && (castFull || castMode === "native_yt")) {
+        bar.classList.add("fade");
+        if (dock) dock.classList.add("fade");
+        clearTimeout(castOverlayTimer);
+      } else {
+        revealCastChrome();
       }
-    }, { passive: true });
+    });
+
+    // Native YouTube PiP Control Dock handlers
+    document.getElementById("btnYtPlayPause").addEventListener("click", function (e) { e.stopPropagation(); ytTogglePlayPause(); });
+    document.getElementById("btnYtBack10").addEventListener("click", function (e) { e.stopPropagation(); ytSeekDelta(-10); });
+    document.getElementById("btnYtFwd10").addEventListener("click", function (e) { e.stopPropagation(); ytSeekDelta(10); });
+    document.getElementById("btnYtAudioMode").addEventListener("click", function (e) { e.stopPropagation(); ytToggleAudioMode(); });
+    document.getElementById("btnYtSendBack").addEventListener("click", function (e) { e.stopPropagation(); ytSendBackToPC(); });
+
+    (function bindYtScrub() {
+      var wrap = document.getElementById("ytScrubWrap");
+      if (!wrap) return;
+      function pctFromClientX(cx) {
+        var r = wrap.getBoundingClientRect();
+        return Math.max(0, Math.min(1, (cx - r.left) / Math.max(1, r.width)));
+      }
+      function previewPct(pct) {
+        var fill = document.getElementById("ytScrubFill");
+        var thumb = document.getElementById("ytScrubThumb");
+        if (fill) fill.style.width = (pct * 100).toFixed(2) + "%";
+        if (thumb) thumb.style.left = (pct * 100).toFixed(2) + "%";
+        if (ytSession && ytSession.duration > 0) {
+          document.getElementById("ytTimeTxt").textContent = fmtYtTime(pct * ytSession.duration) + " / " + fmtYtTime(ytSession.duration);
+        }
+      }
+      function commitPct(pct) {
+        if (!ytSession || !ytSession.duration || ytSession.is_live) return;
+        ytSeekTo(pct * ytSession.duration);
+      }
+      wrap.addEventListener("touchstart", function (e) {
+        if (!e.touches.length) return;
+        e.stopPropagation();
+        ytScrubbing = true;
+        previewPct(pctFromClientX(e.touches[0].clientX));
+      }, { passive: true });
+      wrap.addEventListener("touchmove", function (e) {
+        if (!ytScrubbing || !e.touches.length) return;
+        e.stopPropagation();
+        previewPct(pctFromClientX(e.touches[0].clientX));
+      }, { passive: true });
+      wrap.addEventListener("touchend", function (e) {
+        if (!ytScrubbing || !e.changedTouches.length) return;
+        e.stopPropagation();
+        ytScrubbing = false;
+        commitPct(pctFromClientX(e.changedTouches[0].clientX));
+      }, { passive: true });
+      wrap.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var pct = pctFromClientX(e.clientX);
+        previewPct(pct);
+        commitPct(pct);
+      });
+    })();
 
     // Keyboard shortcuts (great for testing)
     window.addEventListener("keydown", function (e) {
@@ -680,24 +778,344 @@
       });
   }
 
+  function fmtYtTime(sec) {
+    var s = Math.max(0, Math.floor(sec || 0));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var r = s % 60;
+    var rs = (r < 10 ? "0" : "") + r;
+    if (h > 0) return h + ":" + (m < 10 ? "0" : "") + m + ":" + rs;
+    return m + ":" + rs;
+  }
+
+  function revealCastChrome() {
+    var bar = document.getElementById("castOverlayBar");
+    var dock = document.getElementById("ytControlDock");
+    if (bar) bar.classList.remove("fade");
+    if (dock && castMode === "native_yt") dock.classList.remove("fade");
+    clearTimeout(castOverlayTimer);
+    if (castFull || castMode === "native_yt") {
+      castOverlayTimer = setTimeout(function () {
+        if (ytScrubbing) return;
+        if (bar) bar.classList.add("fade");
+        if (dock && !ytPaused) dock.classList.add("fade");
+      }, 3800);
+    }
+  }
+
+  function updateYtAudioBtn() {
+    var btn = document.getElementById("btnYtAudioMode");
+    if (!btn) return;
+    var isPc = ytAudioMode === "pc";
+    btn.textContent = isPc ? "🎧 FOCUSRITE" : "🔊 TABLET";
+    btn.classList.toggle("pc-mode", isPc);
+  }
+
+  function updateYtDockUI() {
+    if (!ytSession || castMode !== "native_yt") return;
+    var vid = document.getElementById("ytNativeVideo");
+    var dur = ytSession.duration || (vid && isFinite(vid.duration) ? vid.duration : 0);
+    var cur = (ytAudioMode === "pc" && ytLastPcClock && ytLastPcClock.sid === ytSession.sid)
+      ? ytLastPcClock.pos
+      : (vid ? vid.currentTime : 0);
+    if (!ytScrubbing) {
+      var pct = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+      var fill = document.getElementById("ytScrubFill");
+      var thumb = document.getElementById("ytScrubThumb");
+      if (fill) fill.style.width = (pct * 100).toFixed(2) + "%";
+      if (thumb) thumb.style.left = (pct * 100).toFixed(2) + "%";
+      var tt = document.getElementById("ytTimeTxt");
+      if (tt) tt.textContent = ytSession.is_live ? "● LIVE" : (fmtYtTime(cur) + " / " + fmtYtTime(dur));
+    }
+    var pp = document.getElementById("btnYtPlayPause");
+    if (pp) pp.textContent = ytPaused ? "▶" : "❚❚";
+  }
+
+  function ytControlPost(payload) {
+    return fetch("/api/yt/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).catch(function () { return {}; });
+  }
+
+  function startNativeYouTube(session) {
+    if (!session || !session.video_src) return;
+    if (window.LiveIdle && window.LiveIdle.isActive()) window.LiveIdle.exit();
+    if (deskPowerSave) setDeskPowerSave(false);
+
+    castLoopActive = false;
+    castFramePending = false;
+    castHwnd = null;
+    castMode = "native_yt";
+    ytSession = session;
+    ytAudioMode = session.audio_mode === "pc" ? "pc" : "tablet";
+    ytPaused = false;
+    ytLastPcClock = null;
+    ytLastSnapAt = 0;
+
+    document.getElementById("winModal").classList.add("hidden");
+    document.getElementById("castWinTitle").textContent = session.title || "YouTube PiP";
+    var subEl = document.getElementById("castWinSub");
+    if (subEl) subEl.textContent = session.channel || "";
+    castFull = false;
+    document.getElementById("castView").classList.remove("fullscreen");
+    document.body.classList.remove("video-fullscreen");
+    document.getElementById("btnCastFull").textContent = "FULL";
+    document.getElementById("btnCropMode").style.display = "none";
+    document.getElementById("btnFitMode").style.display = "inline-block";
+    document.getElementById("btnFitMode").textContent = castFill ? "FILL" : "FIT";
+    document.getElementById("castStreamImg").classList.add("hidden");
+    document.getElementById("castStreamImg").removeAttribute("src");
+    var iframe = document.getElementById("ytIframe");
+    iframe.classList.add("hidden");
+    iframe.src = "";
+
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    var dock = document.getElementById("ytControlDock");
+    vid.classList.remove("hidden");
+    vid.classList.toggle("fill-mode", castFill);
+    dock.classList.remove("hidden");
+    updateYtAudioBtn();
+
+    var badge = document.getElementById("ytMetaBadge");
+    if (badge) {
+      var q = (session.height ? session.height + "p" : "HD") + (session.fps > 35 ? session.fps : "");
+      badge.textContent = q + " · NATIVE";
+    }
+
+    var startAt = session.is_live ? 0 : Math.max(0, Number(session.start || 0));
+    vid.pause();
+    aud.pause();
+    vid.playbackRate = 1.0;
+    vid.muted = (ytAudioMode === "pc") || !!session.split;
+    vid.src = session.video_src;
+    if (session.split && session.audio_src) {
+      aud.src = session.audio_src;
+      aud.muted = (ytAudioMode === "pc");
+    } else {
+      aud.removeAttribute("src");
+      aud.load();
+    }
+
+    var vidSeeked = false;
+    vid.onloadedmetadata = function () {
+      if (!vidSeeked && startAt > 0.2 && !session.is_live) {
+        vidSeeked = true;
+        try { vid.currentTime = startAt; } catch (e) {}
+      }
+      if (!ytPaused) {
+        var pv = vid.play();
+        if (pv && pv.catch) pv.catch(function () {});
+      }
+    };
+    if (session.split && session.audio_src) {
+      var audSeeked = false;
+      aud.onloadedmetadata = function () {
+        if (!audSeeked && startAt > 0.2 && !session.is_live) {
+          audSeeked = true;
+          try { aud.currentTime = startAt; } catch (e) {}
+        }
+        if (ytAudioMode === "tablet" && !ytPaused) {
+          var pa = aud.play();
+          if (pa && pa.catch) pa.catch(function () {});
+        }
+      };
+      aud.load();
+    }
+    vid.load();
+
+    clearInterval(ytSyncTimer);
+    ytSyncTimer = setInterval(runYtSyncTick, 140);
+    toggleCastView(true);
+    revealCastChrome();
+    updateYtDockUI();
+  }
+
+  function runYtSyncTick() {
+    if (castMode !== "native_yt" || !ytSession) return;
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    updateYtDockUI();
+    if (ytScrubbing || ytPaused || !vid || vid.readyState < 2) return;
+
+    var now = Date.now();
+    var badge = document.getElementById("ytMetaBadge");
+    var q = (ytSession.height ? ytSession.height + "p" : "HD") + (ytSession.fps > 35 ? ytSession.fps : "");
+
+    // Mode A: Native Tablet Speakers (audio element is master clock when split DASH)
+    if (ytAudioMode === "tablet") {
+      if (ytSession.split && aud && aud.readyState >= 2) {
+        if (aud.paused) { var pa = aud.play(); if (pa && pa.catch) pa.catch(function () {}); }
+        if (vid.paused) { var pv = vid.play(); if (pv && pv.catch) pv.catch(function () {}); }
+        var drift = vid.currentTime - aud.currentTime;
+        if (Math.abs(drift) > 0.75 && now - ytLastSnapAt > 1500) {
+          ytLastSnapAt = now;
+          vid.playbackRate = 1.0;
+          try { vid.currentTime = aud.currentTime; } catch (e) {}
+        } else if (Math.abs(drift) > 0.035) {
+          vid.playbackRate = Math.max(0.92, Math.min(1.08, 1.0 - drift * 0.65));
+        } else {
+          vid.playbackRate = 1.0;
+        }
+      } else {
+        vid.playbackRate = 1.0;
+      }
+      if (badge) badge.textContent = q + " · 0ms NATIVE";
+      return;
+    }
+
+    // Mode B: Focusrite PC Audio (Hyperion sample-accurate audio clock is master)
+    var clk = ytLastPcClock;
+    if (!clk || clk.sid !== ytSession.sid || clk.mode !== "pc") return;
+    if (clk.buffering || clk.paused) {
+      if (!vid.paused) vid.pause();
+      if (badge) badge.textContent = clk.buffering ? (q + " · SYNCING...") : (q + " · PAUSED");
+      return;
+    }
+    if (clk.playing && vid.paused) {
+      var pv2 = vid.play();
+      if (pv2 && pv2.catch) pv2.catch(function () {});
+    }
+    var targetPos = Number(clk.pos || 0) + 0.025;
+    var pDrift = vid.currentTime - targetPos;
+    if (Math.abs(pDrift) > 0.90 && now - ytLastSnapAt > 1800) {
+      ytLastSnapAt = now;
+      vid.playbackRate = 1.0;
+      try { vid.currentTime = targetPos; } catch (e) {}
+      if (badge) badge.textContent = q + " · LOCKING";
+    } else if (Math.abs(pDrift) > 0.045) {
+      vid.playbackRate = Math.max(0.90, Math.min(1.10, 1.0 - pDrift * 0.55));
+      if (badge) badge.textContent = q + " · " + Math.round(Math.abs(pDrift) * 1000) + "ms";
+    } else {
+      vid.playbackRate = 1.0;
+      if (badge) badge.textContent = q + " · LOCKED";
+    }
+  }
+
+  function ytTogglePlayPause() {
+    if (castMode !== "native_yt" || !ytSession) return;
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    ytPaused = !ytPaused;
+    if (ytPaused) {
+      vid.pause();
+      aud.pause();
+      ytControlPost({ action: "pause", pos: vid.currentTime });
+    } else {
+      var pv = vid.play(); if (pv && pv.catch) pv.catch(function () {});
+      if (ytAudioMode === "tablet" && ytSession.split) {
+        var pa = aud.play(); if (pa && pa.catch) pa.catch(function () {});
+      }
+      ytControlPost({ action: "play", pos: vid.currentTime });
+    }
+    updateYtDockUI();
+    revealCastChrome();
+  }
+
+  function ytSeekTo(sec) {
+    if (castMode !== "native_yt" || !ytSession || ytSession.is_live) return;
+    var dur = ytSession.duration || 0;
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.5, sec) : sec);
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    ytLastSnapAt = Date.now();
+    try { vid.currentTime = target; } catch (e) {}
+    if (ytAudioMode === "tablet" && ytSession.split) {
+      try { aud.currentTime = target; } catch (e) {}
+    } else if (ytAudioMode === "pc") {
+      ytControlPost({ action: "seek", pos: target });
+    }
+    updateYtDockUI();
+    revealCastChrome();
+  }
+
+  function ytSeekDelta(delta) {
+    var vid = document.getElementById("ytNativeVideo");
+    if (!vid) return;
+    ytSeekTo((vid.currentTime || 0) + delta);
+  }
+
+  function ytToggleAudioMode() {
+    if (castMode !== "native_yt" || !ytSession) return;
+    if (ytSession.is_live) {
+      showToast("Live streams use Tablet speakers");
+      return;
+    }
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    var pos = vid ? (vid.currentTime || 0) : 0;
+    var nextMode = ytAudioMode === "pc" ? "tablet" : "pc";
+    ytAudioMode = nextMode;
+    updateYtAudioBtn();
+    if (nextMode === "pc") {
+      vid.muted = true;
+      aud.pause();
+      aud.muted = true;
+      showToast("Audio → Hyperion Focusrite (MEDIA fader)");
+    } else {
+      vid.muted = !!ytSession.split;
+      vid.playbackRate = 1.0;
+      if (ytSession.split) {
+        aud.muted = false;
+        try { aud.currentTime = pos; } catch (e) {}
+        if (!ytPaused) { var pa = aud.play(); if (pa && pa.catch) pa.catch(function () {}); }
+      }
+      showToast("Audio → Shield Tablet Speakers (0ms)");
+    }
+    ytControlPost({ action: "audio_mode", mode: nextMode, pos: pos });
+    revealCastChrome();
+  }
+
+  function ytSendBackToPC() {
+    if (castMode !== "native_yt" || !ytSession) return;
+    var vid = document.getElementById("ytNativeVideo");
+    var pos = (ytAudioMode === "pc" && ytLastPcClock && ytLastPcClock.sid === ytSession.sid)
+      ? ytLastPcClock.pos
+      : (vid ? vid.currentTime : 0);
+    showToast("Opening on PC @ " + fmtYtTime(pos));
+    ytControlPost({ action: "send_back", pos: pos });
+    stopNativeYouTubeLocal();
+    toggleCastView(false);
+  }
+
+  function stopNativeYouTubeLocal() {
+    clearInterval(ytSyncTimer);
+    ytSyncTimer = null;
+    ytSession = null;
+    ytLastPcClock = null;
+    ytPaused = false;
+    var vid = document.getElementById("ytNativeVideo");
+    var aud = document.getElementById("ytNativeAudio");
+    var dock = document.getElementById("ytControlDock");
+    if (vid) { vid.pause(); vid.removeAttribute("src"); vid.load(); vid.classList.add("hidden"); }
+    if (aud) { aud.pause(); aud.removeAttribute("src"); aud.load(); }
+    if (dock) dock.classList.add("hidden");
+  }
+
   function playClipboardYouTube() {
     var btn = document.getElementById("btnPlayClipboardYt");
-    btn.textContent = "CHECKING HYPERION CLIPBOARD...";
-    fetch("/api/clipboard_yt")
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        if (data && data.video_id) {
-          btn.textContent = "▶ PLAY YOUTUBE FROM CLIPBOARD (PURE 60FPS)";
-          startDirectYouTube(data.video_id);
+    btn.textContent = "RESOLVING NATIVE 60FPS STREAM...";
+    fetch("/api/yt/handoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_clipboard: true })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (res.ok && res.data && res.data.session) {
+          btn.textContent = "▶ PLAY YOUTUBE FROM CLIPBOARD (NATIVE 60FPS · NO LAG)";
+          startNativeYouTube(res.data.session);
         } else {
           btn.textContent = "COPY A YOUTUBE LINK ON PC FIRST — THEN TAP HERE";
           setTimeout(function () {
-            btn.textContent = "▶ PLAY YOUTUBE FROM CLIPBOARD (PURE 60FPS)";
+            btn.textContent = "▶ PLAY YOUTUBE FROM CLIPBOARD (NATIVE 60FPS · NO LAG)";
           }, 2600);
         }
       })
       .catch(function () {
-        btn.textContent = "COULD NOT READ CLIPBOARD";
+        btn.textContent = "COULD NOT RESOLVE YOUTUBE STREAM";
       });
   }
 
@@ -742,6 +1160,10 @@
   }
 
   function startCast(hwnd, title) {
+    if (castMode === "native_yt") {
+      stopNativeYouTubeLocal();
+      ytControlPost({ action: "stop" });
+    }
     castHwnd = hwnd;
     castMode = "window";
     castFull = false;
@@ -780,9 +1202,16 @@
   }
 
   function stopCast() {
+    if (castMode === "native_yt") {
+      stopNativeYouTubeLocal();
+      ytControlPost({ action: "stop" });
+    }
     castLoopActive = false;
     castFramePending = false;
     castHwnd = null;
+    castFull = false;
+    document.body.classList.remove("video-fullscreen");
+    document.getElementById("castView").classList.remove("fullscreen");
     document.getElementById("castStreamImg").removeAttribute("src");
     document.getElementById("ytIframe").src = "";
     toggleCastView(false);
@@ -793,6 +1222,7 @@
     if (mode !== "video") {
       castLoopActive = false;
       castFramePending = false;
+      document.body.classList.remove("video-fullscreen");
     } else if (castHwnd && castMode === "window") {
       castLoopActive = true;
       pumpCastFrame();
@@ -1169,8 +1599,9 @@
     gamePeak = channelMap.game ? channelMap.game.peak : 0;
 
     if (state.output_name) {
-      document.getElementById("outputName").textContent = state.output_name.toUpperCase();
       lastOutputLabel = (channelMap.master && channelMap.master.sub) ? channelMap.master.sub : state.output_name.slice(0, 14).toUpperCase();
+      var outEl = document.getElementById("outputName");
+      if (outEl) outEl.textContent = lastOutputLabel;
     }
 
     var tele = state.telemetry || {};
@@ -1200,6 +1631,9 @@
       }
     }
 
+    if (state.yt_state) {
+      ytLastPcClock = state.yt_state;
+    }
     if (window.LiveIdle) {
       window.LiveIdle.updateData({
         theme: currentTheme,
@@ -1209,20 +1643,42 @@
         peaks: { master: masterPeak, game: gamePeak, discord: discordPeak, mic: micPeak }
       });
     }
-    syncDeckButtonBadges();
-
-    var sess = state.sessions || [];
-    var rail = document.getElementById("sessionRail");
-    if (sess.length) {
-      var labels = [];
-      for (var s = 0; s < Math.min(4, sess.length); s++) {
-        labels.push(sess[s].label + " " + Math.round(sess[s].volume * 100) + "%");
+    if (typeof tele.desk_awake === "boolean") {
+      if (!tele.desk_awake) {
+        if (Date.now() >= manualWakeUntil) setDeskPowerSave(true);
+      } else {
+        manualWakeUntil = 0;
+        setDeskPowerSave(false);
       }
-      rail.textContent = labels.join("  •  ");
-    } else {
-      rail.textContent = "HYPERION WASAPI READY";
+    }
+    syncDeckButtonBadges();
+  }
+
+  function setDeskPowerSave(sleepNow) {
+    var next = !!sleepNow;
+    if (next === deskPowerSave) return;
+    deskPowerSave = next;
+    var curtain = document.getElementById("sleepCurtain");
+    if (curtain) curtain.classList.toggle("hidden", !deskPowerSave);
+    if (window.LiveIdle && window.LiveIdle.setPowerSave) {
+      window.LiveIdle.setPowerSave(deskPowerSave);
+    }
+    try {
+      if (window.AndroidDeck && typeof window.AndroidDeck.setAwake === "function") {
+        window.AndroidDeck.setAwake(!deskPowerSave);
+      }
+    } catch (e) {}
+    if (!deskPowerSave) {
+      lastTouchTs = Date.now();
+      lastFxFrame = 0;
+      updateClock();
+      if (!fxLoopRunning) {
+        fxLoopRunning = true;
+        requestAnimationFrame(drawFx);
+      }
     }
   }
+  window._setDeskPowerSave = setDeskPowerSave;
 
   function connectWS() {
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
@@ -1231,6 +1687,8 @@
     ws.onopen = function () {
       wsConnected = true;
       dot.classList.add("online");
+      if (wsDisconnectTimer) { clearTimeout(wsDisconnectTimer); wsDisconnectTimer = null; }
+      setDeskPowerSave(false);
     };
     ws.onmessage = function (ev) {
       try {
@@ -1239,13 +1697,31 @@
           location.reload();
           return;
         }
+        if (data && data.event === "yt_handoff" && data.session) {
+          startNativeYouTube(data.session);
+          showToast("▶ " + (data.session.title || "YouTube PiP").slice(0, 36));
+          return;
+        }
+        if (data && data.event === "yt_stop") {
+          if (castMode === "native_yt") {
+            stopNativeYouTubeLocal();
+            toggleCastView(false);
+          }
+          return;
+        }
         applyServerState(data);
       } catch (e) {}
     };
     ws.onclose = function () {
       wsConnected = false;
       dot.classList.remove("online");
-      setTimeout(connectWS, 1500);
+      if (!wsDisconnectTimer && !deskPowerSave) {
+        wsDisconnectTimer = setTimeout(function () {
+          wsDisconnectTimer = null;
+          if (!wsConnected && Date.now() >= manualWakeUntil) setDeskPowerSave(true);
+        }, 15000);
+      }
+      setTimeout(connectWS, deskPowerSave ? 8000 : 1500);
     };
     ws.onerror = function () {
       try { ws.close(); } catch (e) {}
@@ -1254,6 +1730,7 @@
 
   // ==================== CLOCK UPDATER ====================
   function updateClock() {
+    if (deskPowerSave) return;
     var now = new Date();
     var h = now.getHours();
     var h12 = h % 12;
@@ -1376,6 +1853,11 @@
   }
 
   function drawFx(t) {
+    if (deskPowerSave) {
+      fxLoopRunning = false;
+      return;
+    }
+    fxLoopRunning = true;
     requestAnimationFrame(drawFx);
 
     // Pause ambient canvas while dragging faders so touch tracking gets 100% of Tegra K1 @ 60fps!
@@ -1663,6 +2145,14 @@
   setInterval(updateClock, 500);
   resizeCanvases();
   window.addEventListener("resize", resizeCanvases);
+  var sleepCurtainEl = document.getElementById("sleepCurtain");
+  if (sleepCurtainEl) {
+    sleepCurtainEl.addEventListener("click", function () {
+      manualWakeUntil = Date.now() + 30000;
+      setDeskPowerSave(false);
+    });
+  }
   connectWS();
+  fxLoopRunning = true;
   requestAnimationFrame(drawFx);
 })();

@@ -19,6 +19,11 @@ from typing import Any
 
 import psutil
 
+try:
+    import winreg
+except ImportError:  # pragma: no cover
+    winreg = None  # type: ignore[assignment]
+
 BASE_DIR = Path(__file__).resolve().parent
 SAVES_DIR = BASE_DIR / "saves"
 LEGACY_STARFORGE = BASE_DIR / "starforge_save.json"
@@ -84,9 +89,18 @@ CODING_PROCS = {
     "windowsterminal.exe", "wt.exe", "devenv.exe", "idea64.exe",
 }
 
+DISCORD_PROC_NAMES = {"discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"}
+LAUNCHER_SUBS = {
+    "STEAM", "STEAMWEBHELPER", "BATTLE.NET", "EPICGAMESLAUNCHER",
+    "EADESKTOP", "RIOTCLIENTSERVICES", "UPC", "GALAXYCLIENT",
+    "XBOXPCAPP", "PLAYNITE", "STANDBY", "",
+}
+DISCORD_PARTY_AUDIO_WINDOW_S = 180.0
+
 _lock = threading.Lock()
 _installed_cache: list[str] | None = None
-_coding_cache: tuple[float, bool] = (0.0, False)
+_coding_cache: tuple[float, bool, str] = (0.0, False, "")
+_discord_voice_cache: tuple[float, bool, bool] = (0.0, False, False)
 _profile_cache: dict[str, Any] | None = None
 _last_tick_ts = time.monotonic()
 
@@ -185,22 +199,93 @@ def resolve_unlocked_realms() -> list[dict[str, Any]]:
     return unlocked
 
 
-def _is_coding_active() -> bool:
+def _get_coding_state() -> tuple[bool, str]:
     global _coding_cache
     now = time.monotonic()
     if now - _coding_cache[0] < 8.0:
-        return _coding_cache[1]
+        return _coding_cache[1], _coding_cache[2]
     active = False
+    app_name = ""
     try:
         for proc in psutil.process_iter(["name"]):
             nm = (proc.info.get("name") or "").lower()
             if nm in CODING_PROCS:
                 active = True
+                app_name = nm.rsplit(".", 1)[0].upper()
                 break
     except Exception:
         pass
-    _coding_cache = (now, active)
-    return active
+    _coding_cache = (now, active, app_name)
+    return active, app_name
+
+
+def _get_discord_process_state() -> tuple[bool, bool]:
+    """Return (discord_running, discord_in_voice) using real Windows telemetry.
+
+    discord_in_voice is True ONLY when Discord actively holds the Windows mic
+    capture session (ConsentStore\\microphone LastUsedTimeStop == 0) or has an
+    active non-mDNS/SSDP UDP media socket — never when Discord is merely open.
+    """
+    global _discord_voice_cache
+    now = time.monotonic()
+    if now - _discord_voice_cache[0] < 3.0:
+        return _discord_voice_cache[1], _discord_voice_cache[2]
+
+    running = False
+    in_voice = False
+    discord_procs: list[psutil.Process] = []
+    try:
+        for proc in psutil.process_iter(["name"]):
+            nm = (proc.info.get("name") or "").lower()
+            if nm in DISCORD_PROC_NAMES:
+                running = True
+                discord_procs.append(proc)
+    except Exception:
+        pass
+
+    # 1. Windows Privacy ConsentStore mic-in-use check (fastest & most reliable)
+    if running and winreg is not None:
+        key_path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+                idx = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(k, idx)
+                        idx += 1
+                    except OSError:
+                        break
+                    low = sub.lower()
+                    if not any(tag in low for tag in ("discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe")):
+                        continue
+                    try:
+                        with winreg.OpenKey(k, sub) as sk:
+                            start, _ = winreg.QueryValueEx(sk, "LastUsedTimeStart")
+                            stop, _ = winreg.QueryValueEx(sk, "LastUsedTimeStop")
+                            if int(start or 0) > 0 and int(stop or 0) == 0:
+                                in_voice = True
+                                break
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    # 2. Fallback: active UDP voice media socket on any Discord process (covers deafened/no-mic listeners)
+    if running and not in_voice:
+        for proc in discord_procs:
+            try:
+                for conn in proc.net_connections(kind="udp"):
+                    lport = conn.laddr.port if conn.laddr else 0
+                    if lport and lport not in (5353, 1900, 137, 138):
+                        in_voice = True
+                        break
+            except Exception:
+                continue
+            if in_voice:
+                break
+
+    _discord_voice_cache = (now, running, in_voice)
+    return running, in_voice
 
 
 def _load_profile() -> dict[str, Any]:
@@ -288,10 +373,32 @@ def get_life_snapshot(audio_state: dict[str, Any], weather: dict[str, Any] | Non
     game_ch = channels.get("game", {})
     disc_ch = channels.get("discord", {})
 
-    gaming_active = bool(game_ch.get("active"))
-    active_game_name = str(game_ch.get("sub") or "STANDBY") if gaming_active else ""
-    discord_party = bool(disc_ch.get("active")) and not bool(tele.get("discord_mic_muted"))
-    coding_active = _is_coding_active()
+    raw_game_sub = str(game_ch.get("sub") or "STANDBY").strip().upper()
+    is_launcher = raw_game_sub in LAUNCHER_SUBS
+    gaming_active = bool(game_ch.get("active")) and not is_launcher
+    active_game_name = raw_game_sub if gaming_active else ""
+
+    discord_running, discord_in_voice = _get_discord_process_state()
+    audio_age = tele.get("discord_audio_age_s")
+    disc_peak = float(disc_ch.get("peak") or 0.0)
+    if disc_peak >= 0.015:
+        audio_age = 0.0
+    discord_recent_audio = (
+        discord_in_voice
+        and audio_age is not None
+        and float(audio_age) <= DISCORD_PARTY_AUDIO_WINDOW_S
+    )
+    discord_party = discord_in_voice and discord_recent_audio
+    if discord_party:
+        discord_status = "PARTY"
+    elif discord_in_voice:
+        discord_status = "VOICE_READY"
+    elif discord_running or bool(disc_ch.get("active")):
+        discord_status = "IDLE"
+    else:
+        discord_status = "OFFLINE"
+
+    coding_active, coding_app = _get_coding_state()
     gpu_temp = tele.get("gpu_temp") or 0
     gpu_util = tele.get("gpu_util") or 0
     gpu_overdrive = (gpu_temp >= 58) or (gpu_util >= 55)
@@ -345,11 +452,99 @@ def get_life_snapshot(audio_state: dict[str, Any], weather: dict[str, Any] | Non
     if sheldon_awake:
         active_buffs.append({"id": "sheldon", "label": "SHELDON AI", "effect": "+15% XP", "col": "#22c55e"})
 
+    if discord_party:
+        disc_detail = f"IN VOICE · AUDIO {int(audio_age or 0)}s AGO"
+    elif discord_in_voice:
+        disc_detail = "VOICE READY (SOLO) · WAITING FOR VOICES"
+    elif discord_status == "IDLE":
+        disc_detail = "DISCORD OPEN · NOT IN VOICE"
+    else:
+        disc_detail = "DISCORD CLOSED"
+
+    if gaming_active:
+        game_detail = f"PLAYING {active_game_name}"
+    elif is_launcher and raw_game_sub not in ("", "STANDBY"):
+        game_detail = f"{raw_game_sub} IGNORED (LAUNCHER)"
+    else:
+        game_detail = "NO ACTIVE GAME DETECTED"
+
+    wx_cond = str((weather or {}).get("cond") or "CLEAR")
+    ledger: list[dict[str, Any]] = [
+        {
+            "id": "discord",
+            "label": "DISCORD PARTY" if discord_status != "VOICE_READY" else "VOICE READY",
+            "effect": "+2 ALLIES / WINGMEN",
+            "active": discord_party,
+            "state": discord_status,
+            "detail": disc_detail,
+            "col": "#818cf8" if discord_party else ("#a5b4fc" if discord_in_voice else "#64748b"),
+        },
+        {
+            "id": "coding",
+            "label": "TECHNOMANCER",
+            "effect": "+50% SCI / +CRIT",
+            "active": coding_active,
+            "state": "ACTIVE" if coding_active else "IDLE",
+            "detail": f"IDE ACTIVE ({coding_app})" if coding_active else "NO IDE / TERMINAL OPEN",
+            "col": "#00f0ff",
+        },
+        {
+            "id": "gaming",
+            "label": active_game_name[:14] if gaming_active else "COMBAT FOCUS",
+            "effect": "GAME SYNERGY",
+            "active": gaming_active,
+            "state": "ACTIVE" if gaming_active else "IDLE",
+            "detail": game_detail,
+            "col": "#f97316",
+        },
+        {
+            "id": "overdrive",
+            "label": "4090 OVERDRIVE",
+            "effect": "+25% SPEED",
+            "active": gpu_overdrive,
+            "state": "ACTIVE" if gpu_overdrive else "STANDBY",
+            "detail": f"{gpu_temp}°C / 58°C · {gpu_util}% / 55% LOAD",
+            "col": "#ff453a",
+        },
+        {
+            "id": "sheldon",
+            "label": "SHELDON AI",
+            "effect": "+15% XP & SCI",
+            "active": sheldon_awake,
+            "state": "ONLINE" if sheldon_awake else "ASLEEP",
+            "detail": "LOCAL AI NODE ONLINE" if sheldon_awake else "ASLEEP (2.5W S3)",
+            "col": "#22c55e",
+        },
+        {
+            "id": "weather",
+            "label": "BOSTON FROST" if weather_mod == "frost" else ("STORM SURGE" if weather_mod == "storm" else "WEATHER MOD"),
+            "effect": "+ICE CRIT" if weather_mod == "frost" else ("+LIGHTNING" if weather_mod == "storm" else "SNOW OR RAIN"),
+            "active": weather_mod != "clear",
+            "state": weather_mod.upper(),
+            "detail": f"{wx_cond} (WMO {w_code})",
+            "col": "#38bdf8" if weather_mod == "frost" else ("#facc15" if weather_mod == "storm" else "#94a3b8"),
+        },
+        {
+            "id": "blood_moon",
+            "label": "BLOOD MOON",
+            "effect": "2X LOOT & ELITES",
+            "active": blood_moon,
+            "state": "ACTIVE" if blood_moon else "DAYTIME",
+            "detail": "LATE-NIGHT WINDOW (00:00–05:00)" if blood_moon else f"TRIGGERS 00:00–05:00 (NOW {datetime.now().strftime('%H:%M')})",
+            "col": "#f43f5e",
+        },
+    ]
+
     return {
         "buffs": active_buffs,
+        "ledger": ledger,
         "flags": {
             "discord_party": discord_party,
+            "discord_in_voice": discord_in_voice,
+            "discord_status": discord_status,
+            "discord_audio_age_s": round(float(audio_age), 1) if audio_age is not None else None,
             "coding_overclock": coding_active,
+            "coding_app": coding_app,
             "gaming_active": gaming_active,
             "active_game": active_game_name,
             "gpu_overdrive": gpu_overdrive,

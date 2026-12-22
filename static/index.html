@@ -59,12 +59,15 @@
       </div>
 
       <div class="header-right">
-        <div class="tele-strip" id="teleStrip">
-          <span class="tele-item"><em class="tele-lbl">GPU</em> <b id="teleGpu">--°</b></span>
-          <span class="tele-item"><em class="tele-lbl">CPU</em> <b id="teleCpu">--%</b></span>
+        <div class="tele-strip" id="teleStrip" title="Open 04 Command">
+          <span class="tele-item"><b id="teleGpu">--°</b></span>
+          <span class="tele-sep">·</span>
+          <span class="tele-item"><b id="teleCpu">--%</b></span>
           <span class="ws-dot" id="wsDot" title="Hyperion Link"></span>
         </div>
         <div class="top-action-group">
+          <button id="btnQuickForge" class="top-quick-btn" title="Open Starforge">★ FORGE</button>
+          <button id="btnQuickDungeon" class="top-quick-btn" title="Open Desk Dungeon">⚔ DUNGEON</button>
           <button id="btnSfxToggle" class="top-action-btn">
             <span id="sfxBtnLbl">SFX</span>
           </button>
@@ -72,21 +75,49 @@
             <span class="vid-ico" id="vidBtnIco">▶</span>
             <span id="vidBtnLbl">VIDEO</span>
           </button>
+          <button id="btnSettings" class="top-icon-btn" title="Themes & Desk Settings" aria-label="Settings">⚙</button>
         </div>
       </div>
     </header>
+
+    <!-- COMPACT SETTINGS POPOVER (Themes, Auto-Theme, Idle Rotation & Scene Jump) -->
+    <div id="settingsPopover" class="settings-popover hidden">
+      <div class="pop-section">
+        <div class="pop-lbl">THEME</div>
+        <div class="pop-row" id="themeDots">
+          <button class="t-dot active" data-theme="nixie">NIXIE</button>
+          <button class="t-dot" data-theme="ghibli">GHIBLI</button>
+          <button class="t-dot" data-theme="cyberpunk">CYBER</button>
+          <button class="t-dot auto-dot active" id="btnAutoTheme" title="Auto-match theme to active game">AUTO</button>
+        </div>
+      </div>
+      <div class="pop-section">
+        <div class="pop-lbl">IDLE SCENE ROTATION</div>
+        <div class="pop-row" id="rotatePills">
+          <button class="rot-pill active" data-rot="off">OFF</button>
+          <button class="rot-pill" data-rot="info2">INFO 2M</button>
+          <button class="rot-pill" data-rot="info5">INFO 5M</button>
+          <button class="rot-pill" data-rot="all1">ALL 1M</button>
+        </div>
+      </div>
+      <div class="pop-section">
+        <div class="pop-lbl">LIVING DESK SCENES</div>
+        <div class="pop-row">
+          <button class="scene-jump-pill" data-scene-id="telemetry">TELEMETRY</button>
+          <button class="scene-jump-pill" data-scene-id="earth">EARTH+ISS</button>
+          <button class="scene-jump-pill" data-scene-id="command">COMMAND</button>
+        </div>
+      </div>
+    </div>
 
     <!-- UNIFIED MAIN CONSOLE: 5 LIVE VOLUME FADERS (LEFT) + GAUGE & 3x3 STREAM DECK (RIGHT) -->
     <main id="mixerView">
       <section id="faderBank" class="fader-bank"></section>
 
       <aside id="sidePanel" class="side-panel">
-        <!-- Compact Live Audio-Reactive Gauge -->
+        <!-- Compact Live Audio-Reactive Gauge (clean minimal chrome) -->
         <div class="panel-card gauge-card">
-          <div class="card-head">
-            <span class="card-title" id="gaugeTitle">ANALOG VU</span>
-            <span class="output-tag" id="outputName">SPEAKERS</span>
-          </div>
+          <span class="output-pill" id="outputName">SPEAKERS</span>
           <canvas id="gaugeCanvas" class="gauge-canvas"></canvas>
         </div>
 
@@ -128,41 +159,48 @@
       <div id="castVideoPane" class="cast-video-pane">
         <img id="castStreamImg" class="cast-stream-img fill-mode" alt="" />
         <iframe id="ytIframe" class="yt-iframe hidden" frameborder="0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+        <video id="ytNativeVideo" class="yt-native-video hidden" playsinline preload="auto"></video>
+        <audio id="ytNativeAudio" class="hidden" preload="auto"></audio>
         <div id="castOverlayBar" class="cast-overlay-bar">
-          <span id="castWinTitle" class="cast-win-title">Video Deck</span>
+          <div class="cast-title-wrap">
+            <span id="castWinTitle" class="cast-win-title">Video Deck</span>
+            <span id="castWinSub" class="cast-win-sub"></span>
+          </div>
           <div class="cast-overlay-btns">
             <button id="btnCropMode" class="mini-btn accent-btn">CROP: YT</button>
-            <button id="btnFitMode" class="mini-btn">FILL</button>
-            <button id="btnCastPick" class="mini-btn">SOURCE</button>
-            <button id="btnCastFull" class="mini-btn">FULL</button>
-            <button id="btnCastClose" class="mini-btn danger">CLOSE</button>
+            <button id="btnFitMode" class="mini-btn">FIT</button>
+            <button id="btnCastPick" class="mini-btn">SRC</button>
+            <button id="btnCastFull" class="mini-btn accent-btn">FULL</button>
+            <button id="btnCastClose" class="mini-btn danger">✕</button>
+          </div>
+        </div>
+        <div id="ytControlDock" class="yt-control-dock hidden">
+          <div id="ytScrubWrap" class="yt-scrub-wrap">
+            <div class="yt-scrub-track">
+              <div id="ytScrubFill" class="yt-scrub-fill"></div>
+              <div id="ytScrubThumb" class="yt-scrub-thumb"></div>
+            </div>
+          </div>
+          <div class="yt-dock-row">
+            <div class="yt-dock-left">
+              <button id="btnYtBack10" class="mini-btn yt-ctl-btn">-10s</button>
+              <button id="btnYtPlayPause" class="mini-btn accent-btn yt-ctl-btn">❚❚</button>
+              <button id="btnYtFwd10" class="mini-btn yt-ctl-btn">+10s</button>
+              <span id="ytTimeTxt" class="yt-time-txt">0:00 / 0:00</span>
+              <span id="ytMetaBadge" class="yt-meta-badge">NATIVE</span>
+            </div>
+            <div class="yt-dock-right">
+              <button id="btnYtAudioMode" class="mini-btn yt-audio-btn">🔊 TABLET</button>
+              <button id="btnYtSendBack" class="mini-btn accent-btn">↗ PC</button>
+            </div>
           </div>
         </div>
       </div>
 
       <aside id="castMixerPane" class="cast-mixer-pane">
-        <div class="cast-mixer-head">
-          <span>LIVE MIXER</span>
-          <div class="cast-media-mini">
-            <button class="mini-btn" data-media="prev">⏮</button>
-            <button class="mini-btn" data-media="play_pause">⏯</button>
-            <button class="mini-btn" data-media="next">⏭</button>
-          </div>
-        </div>
         <div id="miniFaders" class="mini-faders"></div>
       </aside>
     </section>
-
-    <!-- CLEAN FOOTER: Theme Switcher Dots (Tap or Swipe) + Live Sessions -->
-    <footer id="bottomBar">
-      <div class="theme-dots" id="themeDots">
-        <button class="t-dot active" data-theme="nixie" title="Nixie">NIXIE</button>
-        <button class="t-dot" data-theme="ghibli" title="Ghibli">GHIBLI</button>
-        <button class="t-dot" data-theme="cyberpunk" title="Cyberpunk">CYBER</button>
-        <button class="t-dot auto-dot active" id="btnAutoTheme" title="Auto-match theme to active game">AUTO</button>
-      </div>
-      <div class="session-rail" id="sessionRail">HYPERION WASAPI READY</div>
-    </footer>
   </div>
 
   <!-- VIDEO / WINDOW PICKER MODAL -->
@@ -176,7 +214,7 @@
         </div>
       </div>
       <div class="yt-quick-bar">
-        <button id="btnPlayClipboardYt" class="yt-clip-btn">▶ PLAY YOUTUBE FROM CLIPBOARD (PURE 60FPS)</button>
+        <button id="btnPlayClipboardYt" class="yt-clip-btn">▶ PLAY YOUTUBE FROM CLIPBOARD (NATIVE 60FPS · NO LAG)</button>
       </div>
       <div id="winList" class="win-list"></div>
     </div>
@@ -204,7 +242,7 @@
       <div class="live-clock" id="liveClock">12:00 · MON • DEC 21</div>
       <div id="liveTabs" class="live-tabs"></div>
       <div class="live-actions">
-        <button id="btnIdlePin" class="live-btn">PIN</button>
+        <button id="btnIdlePin" class="live-btn" title="Cycle Idle Rotation Mode">LOCKED</button>
         <button id="btnIdleExit" class="live-btn exit">✕ MIXER</button>
       </div>
     </div>
@@ -216,6 +254,9 @@
 
   <!-- TOAST FEEDBACK PILL -->
   <div id="deckToast" class="deck-toast hidden"></div>
+
+  <!-- LOW-POWER SLEEP CURTAIN (when Hyperion monitors turn off / PC sleeps) -->
+  <div id="sleepCurtain" class="sleep-curtain hidden"></div>
 
   <script src="/static/live_idle.js"></script>
   <script src="/static/games/starforge.js"></script>
