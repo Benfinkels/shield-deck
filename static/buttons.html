@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shield Deck — Stream Deck Button Editor</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0d14; color: #eef2f8; font-family: "Segoe UI", system-ui, sans-serif;
+      max-width: 1120px; margin: 0 auto; padding: 24px 20px 60px;
+    }
+    .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+    h1 { font-size: 24px; color: #00f0ff; margin-bottom: 4px; }
+    .sub { color: #8c9bb0; font-size: 13px; }
+    .nav-links { display: flex; gap: 8px; align-items: center; }
+    .nav-links a {
+      text-decoration: none; font-size: 12px; font-weight: 700; color: #b7c6db;
+      border: 1px solid #2a3650; background: #131826; padding: 8px 13px; border-radius: 9px;
+    }
+    .nav-links a:hover { border-color: #00f0ff; color: #00f0ff; }
+    .card {
+      background: #131724; border: 1px solid #242d42; border-radius: 14px;
+      padding: 18px; margin-bottom: 18px;
+    }
+    .card h2 { font-size: 13px; letter-spacing: 1px; color: #b7c6db; margin-bottom: 12px; text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
+    .btn {
+      border: 1px solid #00f0ff; background: rgba(0, 240, 255, 0.14); color: #00f0ff;
+      font-weight: 700; font-size: 12px; letter-spacing: 0.8px; padding: 9px 14px;
+      border-radius: 9px; cursor: pointer;
+    }
+    .btn:hover { background: rgba(0, 240, 255, 0.25); }
+    .btn.secondary { border-color: #3a4a6b; background: #1a2133; color: #d5e0f0; }
+    .btn.secondary:hover { border-color: #6b84b8; }
+    .btn.danger { border-color: #ef4444; background: rgba(239, 68, 68, 0.14); color: #f87171; }
+    .btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
+    .btn.sm { padding: 6px 10px; font-size: 11px; }
+    .status { font-size: 12px; color: #4ade80; font-weight: 600; }
+    .workspace { display: grid; grid-template-columns: 1.05fr 1fr; gap: 18px; align-items: start; }
+    @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; } }
+
+    .bank-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .bank-tab {
+      border: 1px solid #2a3650; background: #0e121d; color: #9eb0c9;
+      font-weight: 800; font-size: 12px; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+    }
+    .bank-tab.active { border-color: #00f0ff; background: rgba(0, 240, 255, 0.16); color: #00f0ff; }
+    .deck-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .deck-slot {
+      background: #0e121d; border: 1px solid #253049; border-radius: 12px; padding: 12px 10px;
+      min-height: 98px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; cursor: pointer; position: relative; transition: border-color 0.12s, transform 0.12s;
+    }
+    .deck-slot:hover { border-color: #4f6a99; }
+    .deck-slot.selected { border-color: #00f0ff; background: rgba(0, 240, 255, 0.08); }
+    .deck-slot.drag-over { border-color: #facc15; transform: scale(1.02); }
+    .deck-slot.empty { border-style: dashed; color: #5b6d88; }
+    .slot-idx { position: absolute; top: 6px; left: 8px; font-size: 10px; color: #5f728f; font-family: Consolas, monospace; }
+    .slot-ico { width: 24px; height: 24px; fill: #00f0ff; margin-bottom: 6px; }
+    .slot-lbl { font-size: 12px; font-weight: 800; color: #f2f6fc; line-height: 1.2; }
+    .slot-sub { font-size: 10px; color: #8c9bb0; margin-top: 3px; }
+    .slot-type { font-size: 9px; color: #647a9c; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.6px; }
+
+    label { font-size: 11px; color: #9eb0c9; display: block; margin-bottom: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%; background: #0b0e17; color: #fff; border: 1px solid #2c3852; border-radius: 8px;
+      padding: 8px 10px; font-size: 13px; font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #00f0ff; }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .field { margin-bottom: 10px; }
+    .icon-picker { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+    .ico-opt {
+      background: #0b0e17; border: 1px solid #253049; border-radius: 8px; padding: 7px;
+      display: flex; align-items: center; justify-content: center; cursor: pointer; color: #9eb0c9;
+    }
+    .ico-opt.active { border-color: #00f0ff; background: rgba(0, 240, 255, 0.14); color: #00f0ff; }
+    .ico-opt svg { width: 18px; height: 18px; fill: currentColor; }
+
+    .macro-step {
+      background: #0b0e17; border: 1px solid #242f47; border-radius: 9px; padding: 9px;
+      margin-bottom: 8px; display: grid; grid-template-columns: 115px 1fr auto; gap: 8px; align-items: center;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .rule-row {
+      display: grid; grid-template-columns: 90px 150px 1fr auto; gap: 8px; align-items: center;
+      margin-bottom: 8px;
+    }
+    .theme-row {
+      display: grid; grid-template-columns: 1fr 180px auto; gap: 8px; align-items: center;
+      margin-bottom: 8px;
+    }
+    .save-bar {
+      position: sticky; bottom: 14px; background: rgba(13, 18, 30, 0.96);
+      border: 1px solid #2b3c5c; border-radius: 12px; padding: 12px 16px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+    .hint { font-size: 11.5px; color: #7e92ad; margin-top: 6px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>Shield Deck — Stream Deck Button Editor</h1>
+      <p class="sub">Drag-and-drop buttons across 3×3 banks, configure context-aware auto-banks &amp; game themes, and live-sync your tablet.</p>
+    </div>
+    <div class="nav-links">
+      <a href="/">← LIVE DECK</a>
+      <a href="/sounds">SOUNDBOARD MANAGER</a>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- LEFT: VISUAL 3x3 BANK GRID -->
+    <div class="card">
+      <h2>
+        <span>1. Visual Bank Grid (Drag to Reorder)</span>
+        <button class="btn sm" id="btnAddButton">+ ADD BUTTON</button>
+      </h2>
+      <div class="bank-bar" id="bankBar"></div>
+      <div class="deck-grid" id="deckGrid"></div>
+      <p class="hint">Tip: Drag any button onto another slot to reorder, or click a button to edit its icon, hotkey, macro steps, or action on the right. Soundboard pads are preserved automatically and managed in <a href="/sounds" style="color:#00f0ff">/sounds</a>.</p>
+    </div>
+
+    <!-- RIGHT: BUTTON INSPECTOR -->
+    <div class="card" id="editorCard">
+      <h2>
+        <span id="editorHeading">2. Button Inspector</span>
+        <div class="row">
+          <button class="btn secondary sm" id="btnTestBtn">▶ TEST</button>
+          <button class="btn secondary sm" id="btnDupBtn">DUPLICATE</button>
+          <button class="btn danger sm" id="btnDelBtn">DELETE</button>
+        </div>
+      </h2>
+      <div id="editorBody"></div>
+    </div>
+  </div>
+
+  <!-- CONTEXT-AWARE BANK RULES -->
+  <div class="card">
+    <h2>
+      <span>3. Context-Aware Stream Deck Banks</span>
+      <button class="btn sm" id="btnAddRule">+ ADD RULE</button>
+    </h2>
+    <p class="hint" style="margin-top:0;margin-bottom:12px;">Automatically switch the tablet's Stream Deck bank when a matching app or game is in focus (e.g., Bank 2 when VS Code, Visual Studio, or Antigravity is active).</p>
+    <div id="rulesList"></div>
+  </div>
+
+  <!-- AUTO-SWITCHING GAME THEMES -->
+  <div class="card">
+    <h2>
+      <span>4. Auto-Switching Game Themes</span>
+      <button class="btn sm" id="btnAddTheme">+ ADD MAPPING</button>
+    </h2>
+    <p class="hint" style="margin-top:0;margin-bottom:12px;">Map any game or process keyword to a Shield Deck theme (including the new <b>World of Warcraft</b>, <b>Overwatch</b>, and <b>Warhammer 40K</b> themes).</p>
+    <div id="themesList"></div>
+  </div>
+
+  <div class="save-bar">
+    <div>
+      <span id="saveStatus" class="status"></span>
+      <span id="dirtyHint" class="sub">Changes are saved locally to <code>deck_buttons.json</code> and pushed live to connected tablets.</span>
+    </div>
+    <div class="row">
+      <button class="btn secondary" id="btnReloadCfg">RELOAD</button>
+      <button class="btn" id="btnSaveAll">SAVE &amp; LIVE-SYNC TABLET</button>
+    </div>
+  </div>
+
+  <script>
+    const BANK_SIZE = 9;
+    const THEMES = ["nixie", "ghibli", "cyberpunk", "wow", "overwatch", "warhammer"];
+    const ICON_PATHS = {
+      gamepad: "M6 9h4v2H8v2H6v-2H4V9h2zm11 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm-2.5-2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM5.5 6h13A4.5 4.5 0 0 1 23 10.5l-1 5.5a3 3 0 0 1-5.2 1.5L15 15.5H9l-1.8 2A3 3 0 0 1 2 16l-1-5.5A4.5 4.5 0 0 1 5.5 6z",
+      speaker: "M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z",
+      film: "M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z",
+      headset: "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z",
+      mic: "M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z",
+      sparkles: "M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2zm7 13l1.1 2.9L23 19l-2.9 1.1L19 23l-1.1-2.9L15 19l2.9-1.1L19 15z",
+      globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15.6 15.6 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4H4.3zm.8 2h3a15.6 15.6 0 0 0 1.4 3.6A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.4-3.6A15.6 15.6 0 0 0 8.1 8zm3.9 12c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6A15.6 15.6 0 0 0 16 16h3a8 8 0 0 1-4.4 3.6zM16.3 14a16.5 16.5 0 0 0 0-4h3.4a16.5 16.5 0 0 1 0 4h-3.4z",
+      terminal: "M4 5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H4zm2.5 4.2l3.8 2.8-3.8 2.8V13l1.6-1-1.6-1V9.2zM12 14h5v1.6h-5V14z",
+      cpu: "M9 2v2H7a3 3 0 0 0-3 3v2H2v2h2v2H2v2h2v2a3 3 0 0 0 3 3h2v2h2v-2h2v2h2v-2h2a3 3 0 0 0 3-3v-2h2v-2h-2v-2h2V9h-2V7a3 3 0 0 0-3-3h-2V2h-2v2h-2V2H9zm-1 6h8v8H8V8z",
+      power: "M11 3h2v10h-2V3zm4.8 2.4l-1.4 1.4A6 6 0 1 1 9.6 6.8L8.2 5.4A8 8 0 1 0 15.8 5.4z",
+      camera: "M9 4L7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z",
+      home: "M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z",
+      layers: "M12 2L2 7l10 5 10-5-10-5zm0 8.5L4.5 6.8 2 8l10 5 10-5-2.5-1.2L12 10.5zm0 4.5L4.5 11.3 2 12.5l10 5 10-5-2.5-1.2L12 15z",
+      play: "M3 5l9 7-9 7V5zM14 5h2.5v14H14V5zM18.5 5H21v14h-2.5V5z",
+      next: "M16 6h2v12h-2zm-10 0l8.5 6L6 18V6z",
+      mute: "M16.5 12a4.5 4.5 0 0 0-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73 4.27 3z",
+      lock: "M18 10h-1V7a5 5 0 0 0-10 0v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-9-3a3 3 0 0 1 6 0v3H9V7z"
+    };
+    const BTN_TYPES = [
+      ["hotkey", "Hotkey Combo"],
+      ["audio_cmd", "Audio Command"],
+      ["macro", "Multi-Step Macro"],
+      ["launch", "Launch / Focus App"],
+      ["url", "Open URL"],
+      ["script", "Run Script (.ps1/.py)"],
+      ["uri", "Windows URI"],
+      ["discord_mic_toggle", "Discord Mic Bridge Toggle"],
+      ["agy_ctrl_m", "Antigravity Ctrl+M Voice"],
+      ["voice_agy", "Whisper Voice -> AGY"],
+      ["snapshot", "Live Camera Snapshot"],
+      ["idle_show", "Launch Living Desk Scene"],
+      ["lock_pc", "Lock Workstation"]
+    ];
+
+    let buttons = [];
+    let bankRules = [];
+    let bankNames = [];
+    let gameThemes = [];
+    let currentBank = 0;
+    let selectedIdx = 0;
+    let dragSrcIdx = null;
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function totalBanks() {
+      return Math.max(1, Math.ceil(buttons.length / BANK_SIZE));
+    }
+
+    async function loadConfig() {
+      const data = await fetch("/api/deck/config").then(r => r.json());
+      buttons = (data.buttons || []).filter(b => b.type !== "sound");
+      bankRules = Array.isArray(data.bank_rules) ? data.bank_rules.map(r => ({
+        bank: Number(r.bank || 0),
+        name: r.name || "",
+        match: Array.isArray(r.match) ? r.match.join(", ") : String(r.match || "")
+      })) : [];
+      bankNames = Array.isArray(data.bank_names) ? data.bank_names.slice() : [];
+      const gt = data.game_themes || {};
+      gameThemes = Object.keys(gt).map(k => ({ keyword: k, theme: gt[k] }));
+      if (selectedIdx >= buttons.length) selectedIdx = Math.max(0, buttons.length - 1);
+      if (currentBank >= totalBanks()) currentBank = 0;
+      renderAll();
+    }
+
+    function renderAll() {
+      renderBankBar();
+      renderGrid();
+      renderEditor();
+      renderRules();
+      renderThemes();
+    }
+
+    function renderBankBar() {
+      const bar = document.getElementById("bankBar");
+      bar.innerHTML = "";
+      const tot = totalBanks();
+      for (let i = 0; i < tot; i++) {
+        const b = document.createElement("button");
+        b.className = "bank-tab" + (i === currentBank ? " active" : "");
+        const nm = bankNames[i] ? " · " + bankNames[i] : "";
+        b.textContent = "B" + (i + 1) + nm;
+        b.onclick = () => { currentBank = i; renderAll(); };
+        bar.appendChild(b);
+      }
+      const addBankBtn = document.createElement("button");
+      addBankBtn.className = "bank-tab";
+      addBankBtn.textContent = "+ BANK";
+      addBankBtn.onclick = () => {
+        const nextBank = totalBanks();
+        while (buttons.length < nextBank * BANK_SIZE) {
+          buttons.push({ id: "slot_" + (buttons.length + 1), label: "NEW KEY", sub: "UNASSIGNED", icon: "sparkles", type: "hotkey", keys: [] });
+        }
+        buttons.push({ id: "btn_" + Date.now().toString(36), label: "NEW ACTION", sub: "BANK " + (nextBank + 1), icon: "sparkles", type: "hotkey", keys: ["ctrl", "shift", "p"] });
+        currentBank = nextBank;
+        selectedIdx = buttons.length - 1;
+        renderAll();
+      };
+      bar.appendChild(addBankBtn);
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById("deckGrid");
+      grid.innerHTML = "";
+      const start = currentBank * BANK_SIZE;
+      for (let slot = 0; slot < BANK_SIZE; slot++) {
+        const idx = start + slot;
+        const btn = buttons[idx];
+        const el = document.createElement("div");
+        if (!btn) {
+          el.className = "deck-slot empty";
+          el.innerHTML = '<span class="slot-idx">#' + (idx + 1) + '</span><span>+ Empty Slot</span>';
+          el.onclick = () => {
+            buttons.push({ id: "btn_" + Date.now().toString(36), label: "NEW KEY", sub: "HOTKEY", icon: "sparkles", type: "hotkey", keys: ["ctrl", "c"] });
+            selectedIdx = buttons.length - 1;
+            renderAll();
+          };
+          grid.appendChild(el);
+          continue;
+        }
+        el.className = "deck-slot" + (idx === selectedIdx ? " selected" : "");
+        el.draggable = true;
+        const path = ICON_PATHS[btn.icon] || ICON_PATHS.sparkles;
+        el.innerHTML =
+          '<span class="slot-idx">#' + (idx + 1) + '</span>' +
+          '<svg class="slot-ico" viewBox="0 0 24 24"><path d="' + path + '"/></svg>' +
+          '<div class="slot-lbl">' + esc(btn.label || btn.id) + '</div>' +
+          '<div class="slot-sub">' + esc(btn.sub || "") + '</div>' +
+          '<div class="slot-type">' + esc(btn.type) + '</div>';
+        el.onclick = () => { selectedIdx = idx; renderAll(); };
+        el.ondragstart = () => { dragSrcIdx = idx; };
+        el.ondragover = (e) => { e.preventDefault(); el.classList.add("drag-over"); };
+        el.ondragleave = () => el.classList.remove("drag-over");
+        el.ondrop = (e) => {
+          e.preventDefault();
+          el.classList.remove("drag-over");
+          if (dragSrcIdx === null || dragSrcIdx === idx) return;
+          const [moved] = buttons.splice(dragSrcIdx, 1);
+          buttons.splice(idx, 0, moved);
+          selectedIdx = idx;
+          dragSrcIdx = null;
+          renderAll();
+        };
+        grid.appendChild(el);
+      }
+    }
+
+    function renderEditor() {
+      const body = document.getElementById("editorBody");
+      const btn = buttons[selectedIdx];
+      document.getElementById("editorHeading").textContent = btn ? ("2. Edit Slot #" + (selectedIdx + 1) + " — " + (btn.label || btn.id)) : "2. Button Inspector";
+      if (!btn) {
+        body.innerHTML = '<p class="sub">Select a button on the grid or click + ADD BUTTON.</p>';
+        return;
+      }
+
+      const typeOpts = BTN_TYPES.map(([val, lbl]) => '<option value="' + val + '"' + (btn.type === val ? " selected" : "") + '>' + lbl + '</option>').join("");
+      const icoHtml = Object.keys(ICON_PATHS).map(k =>
+        '<button type="button" class="ico-opt' + ((btn.icon || "sparkles") === k ? " active" : "") + '" data-ico="' + k + '" title="' + k + '">' +
+        '<svg viewBox="0 0 24 24"><path d="' + ICON_PATHS[k] + '"/></svg></button>'
+      ).join("");
+
+      let extraHtml = "";
+      if (btn.type === "hotkey" || btn.type === "discord_mic_toggle") {
+        const kStr = Array.isArray(btn.keys) ? btn.keys.join(", ") : "";
+        extraHtml = '<div class="field"><label>Keys (comma-separated, e.g. ctrl, shift, m)</label><input type="text" id="edKeys" value="' + esc(kStr) + '" /></div>';
+      } else if (btn.type === "audio_cmd") {
+        const acts = ["set_volume", "toggle_mute", "cycle_output", "cycle_game", "media_key"];
+        const actOpts = acts.map(a => '<option value="' + a + '"' + (btn.action === a ? " selected" : "") + '>' + a + '</option>').join("");
+        extraHtml =
+          '<div class="field-grid">' +
+          '<div><label>Audio Action</label><select id="edAudioAct">' + actOpts + '</select></div>' +
+          '<div><label>Target Channel / Key</label><input type="text" id="edAudioTarget" value="' + esc(btn.id_target || btn.key || "") + '" placeholder="master / discord / game / media / mic / play_pause" /></div>' +
+          '</div>' +
+          '<div class="field"><label>Volume (0.0 - 1.0, for set_volume)</label><input type="number" id="edAudioVol" step="0.05" min="0" max="1" value="' + (btn.volume != null ? btn.volume : 0.8) + '" /></div>';
+      } else if (btn.type === "launch") {
+        extraHtml =
+          '<div class="field"><label>Process Name (to focus without alt-tabbing)</label><input type="text" id="edProc" value="' + esc(btn.process || "") + '" placeholder="Discord.exe" /></div>' +
+          '<div class="field"><label>Executable Path (fallback if not running)</label><input type="text" id="edPath" value="' + esc(btn.path || "") + '" placeholder="C:\\Program Files\\..." /></div>';
+      } else if (btn.type === "url") {
+        extraHtml =
+          '<div class="field"><label>URL</label><input type="text" id="edUrl" value="' + esc(btn.url || "") + '" placeholder="https://..." /></div>' +
+          '<div class="field"><label><input type="checkbox" id="edSheldon"' + (btn.requires_sheldon ? " checked" : "") + ' /> Wake Sheldon before opening</label></div>';
+      } else if (btn.type === "script") {
+        extraHtml = '<div class="field"><label>Script Path (.ps1 or .py)</label><input type="text" id="edPath" value="' + esc(btn.path || "") + '" placeholder="C:\\scripts\\my_script.ps1" /></div>';
+      } else if (btn.type === "uri") {
+        extraHtml = '<div class="field"><label>Windows URI</label><input type="text" id="edUri" value="' + esc(btn.uri || "") + '" placeholder="steam://rungameid/..." /></div>';
+      } else if (btn.type === "snapshot") {
+        extraHtml =
+          '<div class="field"><label>Camera Snapshot JPEG URL</label><input type="text" id="edUrl" value="' + esc(btn.url || "") + '" placeholder="https://192.168.1.x/cgi-bin/currentpic.cgi" /></div>' +
+          '<div class="field"><label>Basic Auth (optional, user:pass)</label><input type="text" id="edAuth" value="' + esc(btn.auth || "") + '" /></div>';
+      } else if (btn.type === "idle_show") {
+        extraHtml = '<div class="field"><label>Target Scene Index (0=Starforge, 1=Telemetry, 2=AI/GPU, 3=Earth, 4=Command, 5=Dungeon)</label><input type="number" id="edScene" min="0" max="10" value="' + (btn.scene != null ? btn.scene : 0) + '" /></div>';
+      } else if (btn.type === "macro") {
+        const steps = Array.isArray(btn.steps) ? btn.steps : [];
+        extraHtml = '<div class="field"><label>Macro Steps (JSON array of steps)</label>' +
+          '<textarea id="edMacroSteps" rows="5" style="font-family:Consolas,monospace;font-size:12px;">' + esc(JSON.stringify(steps, null, 2)) + '</textarea></div>';
+      }
+
+      body.innerHTML =
+        '<div class="field-grid">' +
+          '<div><label>Label</label><input type="text" id="edLabel" maxlength="20" value="' + esc(btn.label || "") + '" /></div>' +
+          '<div><label>Subtitle</label><input type="text" id="edSub" maxlength="24" value="' + esc(btn.sub || "") + '" /></div>' +
+        '</div>' +
+        '<div class="field-grid">' +
+          '<div><label>Button ID</label><input type="text" id="edId" maxlength="40" value="' + esc(btn.id || "") + '" /></div>' +
+          '<div><label>Action Type</label><select id="edType">' + typeOpts + '</select></div>' +
+        '</div>' +
+        extraHtml +
+        '<div class="field"><label>Icon</label><div class="icon-picker" id="icoPicker">' + icoHtml + '</div></div>';
+
+      const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.oninput = fn; };
+      bind("edLabel", e => { btn.label = e.target.value; renderGrid(); });
+      bind("edSub", e => { btn.sub = e.target.value; renderGrid(); });
+      bind("edId", e => { btn.id = e.target.value; });
+      const typeEl = document.getElementById("edType");
+      if (typeEl) typeEl.onchange = e => { btn.type = e.target.value; renderAll(); };
+      bind("edKeys", e => { btn.keys = e.target.value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean); });
+      const actEl = document.getElementById("edAudioAct");
+      if (actEl) actEl.onchange = e => { btn.action = e.target.value; };
+      bind("edAudioTarget", e => {
+        if (btn.action === "media_key") { btn.key = e.target.value.trim(); delete btn.id_target; }
+        else { btn.id_target = e.target.value.trim(); delete btn.key; }
+      });
+      bind("edAudioVol", e => { btn.volume = parseFloat(e.target.value || "0.8"); });
+      bind("edProc", e => { btn.process = e.target.value; });
+      bind("edPath", e => { btn.path = e.target.value; });
+      bind("edUrl", e => { btn.url = e.target.value; });
+      bind("edUri", e => { btn.uri = e.target.value; });
+      bind("edAuth", e => { btn.auth = e.target.value; });
+      bind("edScene", e => { btn.scene = parseInt(e.target.value || "0", 10); });
+      const shEl = document.getElementById("edSheldon");
+      if (shEl) shEl.onchange = e => { btn.requires_sheldon = e.target.checked; };
+      bind("edMacroSteps", e => {
+        try { const parsed = JSON.parse(e.target.value); if (Array.isArray(parsed)) btn.steps = parsed; } catch (_) {}
+      });
+      document.querySelectorAll("#icoPicker .ico-opt").forEach(el => {
+        el.onclick = () => { btn.icon = el.getAttribute("data-ico"); renderAll(); };
+      });
+    }
+
+    function renderRules() {
+      const list = document.getElementById("rulesList");
+      list.innerHTML = "";
+      if (!bankRules.length) {
+        list.innerHTML = '<p class="sub">No custom bank rules yet (built-in defaults map Coding IDEs → B2 and Browsers/Media → B3).</p>';
+        return;
+      }
+      bankRules.forEach((r, idx) => {
+        const row = document.createElement("div");
+        row.className = "rule-row";
+        row.innerHTML =
+          '<select data-k="bank">' +
+            [0,1,2,3,4].map(b => '<option value="' + b + '"' + (r.bank === b ? " selected" : "") + '>Bank B' + (b + 1) + '</option>').join("") +
+          '</select>' +
+          '<input type="text" data-k="name" placeholder="Bank Name (e.g. CODING)" value="' + esc(r.name) + '" />' +
+          '<input type="text" data-k="match" placeholder="Processes/games (comma-separated: code, devenv, cursor)" value="' + esc(r.match) + '" />' +
+          '<button class="btn danger sm">✕</button>';
+        row.querySelector('[data-k="bank"]').onchange = e => { r.bank = parseInt(e.target.value, 10); };
+        row.querySelector('[data-k="name"]').oninput = e => { r.name = e.target.value; bankNames[r.bank] = e.target.value; renderBankBar(); };
+        row.querySelector('[data-k="match"]').oninput = e => { r.match = e.target.value; };
+        row.querySelector("button").onclick = () => { bankRules.splice(idx, 1); renderRules(); };
+        list.appendChild(row);
+      });
+    }
+
+    function renderThemes() {
+      const list = document.getElementById("themesList");
+      list.innerHTML = "";
+      if (!gameThemes.length) {
+        list.innerHTML = '<p class="sub">No custom overrides yet (built-in mappings already cover WoW, Overwatch, Warhammer 40K, and 40+ games).</p>';
+        return;
+      }
+      gameThemes.forEach((t, idx) => {
+        const row = document.createElement("div");
+        row.className = "theme-row";
+        row.innerHTML =
+          '<input type="text" data-k="kw" placeholder="Game or process keyword (e.g. helldivers)" value="' + esc(t.keyword) + '" />' +
+          '<select data-k="theme">' +
+            THEMES.map(th => '<option value="' + th + '"' + (t.theme === th ? " selected" : "") + '>' + th.toUpperCase() + '</option>').join("") +
+          '</select>' +
+          '<button class="btn danger sm">✕</button>';
+        row.querySelector('[data-k="kw"]').oninput = e => { t.keyword = e.target.value; };
+        row.querySelector('[data-k="theme"]').onchange = e => { t.theme = e.target.value; };
+        row.querySelector("button").onclick = () => { gameThemes.splice(idx, 1); renderThemes(); };
+        list.appendChild(row);
+      });
+    }
+
+    document.getElementById("btnAddButton").onclick = () => {
+      buttons.push({ id: "btn_" + Date.now().toString(36), label: "NEW KEY", sub: "CUSTOM", icon: "sparkles", type: "hotkey", keys: ["ctrl", "shift", "m"] });
+      selectedIdx = buttons.length - 1;
+      currentBank = Math.floor(selectedIdx / BANK_SIZE);
+      renderAll();
+    };
+    document.getElementById("btnDupBtn").onclick = () => {
+      const b = buttons[selectedIdx];
+      if (!b) return;
+      const copy = JSON.parse(JSON.stringify(b));
+      copy.id = b.id + "_copy";
+      buttons.splice(selectedIdx + 1, 0, copy);
+      selectedIdx++;
+      currentBank = Math.floor(selectedIdx / BANK_SIZE);
+      renderAll();
+    };
+    document.getElementById("btnDelBtn").onclick = () => {
+      if (!buttons[selectedIdx]) return;
+      buttons.splice(selectedIdx, 1);
+      selectedIdx = Math.max(0, Math.min(selectedIdx, buttons.length - 1));
+      renderAll();
+    };
+    document.getElementById("btnTestBtn").onclick = async () => {
+      const b = buttons[selectedIdx];
+      if (!b) return;
+      const res = await fetch("/api/deck/trigger", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: b.id })
+      }).then(r => r.json()).catch(() => ({ message: "Save first to test new button" }));
+      document.getElementById("saveStatus").textContent = "Test: " + (res.message || res.detail || "OK");
+      setTimeout(() => document.getElementById("saveStatus").textContent = "", 2500);
+    };
+    document.getElementById("btnAddRule").onclick = () => {
+      bankRules.push({ bank: Math.min(1, totalBanks() - 1), name: "CODING", match: "code, devenv, cursor, antigravity" });
+      renderRules();
+    };
+    document.getElementById("btnAddTheme").onclick = () => {
+      gameThemes.push({ keyword: "", theme: "wow" });
+      renderThemes();
+    };
+    document.getElementById("btnReloadCfg").onclick = loadConfig;
+    document.getElementById("btnSaveAll").onclick = async () => {
+      const gtObj = {};
+      gameThemes.forEach(t => { if (t.keyword.trim()) gtObj[t.keyword.trim().toLowerCase()] = t.theme; });
+      const rulesPayload = bankRules.map(r => ({
+        bank: r.bank,
+        name: r.name.trim() || ("BANK " + (r.bank + 1)),
+        match: r.match.split(",").map(s => s.trim().toLowerCase()).filter(Boolean)
+      })).filter(r => r.match.length > 0);
+      const res = await fetch("/api/deck/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          buttons: buttons,
+          preserve_sounds: true,
+          bank_rules: rulesPayload,
+          bank_names: bankNames,
+          game_themes: gtObj
+        })
+      }).then(r => r.json());
+      const st = document.getElementById("saveStatus");
+      st.textContent = res.ok ? ("Saved & synced to " + (res.notified || 0) + " tablet(s)!") : ("Error: " + (res.detail || "failed"));
+      setTimeout(() => st.textContent = "", 3200);
+    };
+
+    loadConfig();
+  </script>
+</body>
+</html>

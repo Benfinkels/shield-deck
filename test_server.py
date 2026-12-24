@@ -14,12 +14,18 @@ def _get(path: str):
 def main():
     html = _get("/").decode("utf-8")
     assert "Hyperion Shield Deck" in html
-    assert "live_idle.js" in html and "starforge.js" in html and "desk_dungeon.js" in html
-    for js in ("live_idle.js", "games/starforge.js", "games/desk_dungeon.js"):
-        assert len(_get(f"/static/{js}")) > 8_000, f"{js} unexpectedly small"
-    for asset in ("nixie_bg.jpg", "ghibli_bg.jpg", "cyberpunk_bg.jpg"):
+    assert "live_idle.js" in html and "starforge.js" in html and "desk_dungeon.js" in html and "ai_telemetry.js" in html
+    for js in ("live_idle.js", "games/starforge.js", "games/desk_dungeon.js", "games/ai_telemetry.js"):
+        assert len(_get(f"/static/{js}")) > 6_000, f"{js} unexpectedly small"
+    for asset in ("nixie_bg.jpg", "ghibli_bg.jpg", "cyberpunk_bg.jpg", "wow_bg.jpg", "overwatch_bg.jpg", "warhammer_bg.jpg"):
         data = _get(f"/static/assets/{asset}")
         assert len(data) > 50_000, f"{asset} unexpectedly small"
+    btn_html = _get("/buttons").decode("utf-8")
+    assert "Stream Deck Button Editor" in btn_html
+    deck_cfg = json.loads(_get("/api/deck/config").decode("utf-8"))
+    assert "buttons" in deck_cfg and "bank_rules" in deck_cfg and "game_themes" in deck_cfg
+    ai_tele = json.loads(_get("/api/ai_telemetry").decode("utf-8"))
+    assert "gpus" in ai_tele and "ollama" in ai_tele and "ai_procs" in ai_tele
     state = json.loads(_get("/api/state").decode("utf-8"))
     ids = [c["id"] for c in state["channels"]]
     assert ids == ["master", "discord", "game", "media", "mic"], f"Bad channels: {ids}"

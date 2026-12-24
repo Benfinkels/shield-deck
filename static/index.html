@@ -14,6 +14,9 @@
     <div class="bg-img bg-nixie active"></div>
     <div class="bg-img bg-ghibli"></div>
     <div class="bg-img bg-cyberpunk"></div>
+    <div class="bg-img bg-wow"></div>
+    <div class="bg-img bg-overwatch"></div>
+    <div class="bg-img bg-warhammer"></div>
     <div class="bg-vignette"></div>
   </div>
 
@@ -90,6 +93,11 @@
           <button class="t-dot" data-theme="cyberpunk">CYBER</button>
           <button class="t-dot auto-dot active" id="btnAutoTheme" title="Auto-match theme to active game">AUTO</button>
         </div>
+        <div class="pop-row pop-row-sub">
+          <button class="t-dot" data-theme="wow">WOW</button>
+          <button class="t-dot" data-theme="overwatch">OVERWATCH</button>
+          <button class="t-dot" data-theme="warhammer">40K</button>
+        </div>
       </div>
       <div class="pop-section">
         <div class="pop-lbl">IDLE SCENE ROTATION</div>
@@ -104,6 +112,7 @@
         <div class="pop-lbl">LIVING DESK SCENES</div>
         <div class="pop-row">
           <button class="scene-jump-pill" data-scene-id="telemetry">TELEMETRY</button>
+          <button class="scene-jump-pill" data-scene-id="ai_telemetry">AI / GPU</button>
           <button class="scene-jump-pill" data-scene-id="earth">EARTH+ISS</button>
           <button class="scene-jump-pill" data-scene-id="command">COMMAND</button>
         </div>
@@ -121,14 +130,17 @@
           <canvas id="gaugeCanvas" class="gauge-canvas"></canvas>
         </div>
 
-        <!-- Integrated 3x3 (9-Button) Stream Deck with Swipeable B1/B2/B3 Banks -->
+        <!-- Integrated 3x3 (9-Button) Stream Deck with Swipeable & Context-Aware Banks -->
         <div class="panel-card deck-panel-card" id="deckPanelCard">
           <div class="card-head deck-card-head">
-            <span class="card-title">STREAM DECK</span>
-            <div class="bank-pills" id="bankPills">
-              <button class="bank-pill active" data-bank="0">B1</button>
-              <button class="bank-pill" data-bank="1">B2</button>
-              <button class="bank-pill" data-bank="2">B3</button>
+            <span class="card-title" id="deckCardTitle">STREAM DECK</span>
+            <div class="bank-controls">
+              <button class="bank-auto-pill active" id="btnAutoBank" title="Auto-switch bank based on active app/game">AUTO</button>
+              <div class="bank-pills" id="bankPills">
+                <button class="bank-pill active" data-bank="0">B1</button>
+                <button class="bank-pill" data-bank="1">B2</button>
+                <button class="bank-pill" data-bank="2">B3</button>
+              </div>
             </div>
           </div>
           <div id="deckGrid" class="deck-grid"></div>
@@ -261,6 +273,7 @@
   <script src="/static/live_idle.js"></script>
   <script src="/static/games/starforge.js"></script>
   <script src="/static/games/desk_dungeon.js"></script>
+  <script src="/static/games/ai_telemetry.js"></script>
   <script src="/static/deck.js"></script>
 </body>
 </html>

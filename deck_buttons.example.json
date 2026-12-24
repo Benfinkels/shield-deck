@@ -1,6 +1,15 @@
 {
   "sheldon_host": "",
   "sheldon_port": 8123,
+  "bank_names": ["GAMING", "CODING"],
+  "bank_rules": [
+    { "bank": 1, "name": "CODING", "match": ["code", "antigravity", "cursor", "devenv", "pycharm", "wt"] }
+  ],
+  "game_themes": {
+    "wow": "wow",
+    "overwatch": "overwatch",
+    "warhammer": "warhammer"
+  },
   "buttons": [
     {
       "id": "gaming_mode",

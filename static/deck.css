@@ -78,6 +78,63 @@ body.theme-cyberpunk {
   --vu-high: #ff2a85;
 }
 
+body.theme-wow {
+  --accent: #f0b429;
+  --accent2: #38bdf8;
+  --accent-glow: rgba(240, 180, 41, 0.55);
+  --danger: #ef4444;
+  --card-bg: rgba(11, 16, 30, 0.74);
+  --card-border: rgba(240, 180, 41, 0.42);
+  --track-bg: rgba(7, 10, 20, 0.88);
+  --knob-top: #e2bd62;
+  --knob-mid: #4a3a1c;
+  --knob-bot: #1e180c;
+  --knob-line: #38bdf8;
+  --text-main: #fdf6e3;
+  --text-muted: #a9b8d4;
+  --vu-low: #38bdf8;
+  --vu-mid: #f0b429;
+  --vu-high: #fef08a;
+}
+
+body.theme-overwatch {
+  --accent: #f99e1a;
+  --accent2: #38d9ff;
+  --accent-glow: rgba(249, 158, 26, 0.55);
+  --danger: #ff3b5c;
+  --card-bg: rgba(15, 21, 32, 0.74);
+  --card-border: rgba(249, 158, 26, 0.40);
+  --track-bg: rgba(9, 13, 21, 0.88);
+  --knob-top: #dce6f2;
+  --knob-mid: #53647a;
+  --knob-bot: #1d2635;
+  --knob-line: #f99e1a;
+  --text-main: #f4f8fc;
+  --text-muted: #93a8c4;
+  --vu-low: #38d9ff;
+  --vu-mid: #f99e1a;
+  --vu-high: #ffffff;
+}
+
+body.theme-warhammer {
+  --accent: #e03131;
+  --accent2: #d9a441;
+  --accent-glow: rgba(224, 49, 49, 0.55);
+  --danger: #ff2424;
+  --card-bg: rgba(17, 13, 13, 0.78);
+  --card-border: rgba(217, 164, 65, 0.40);
+  --track-bg: rgba(9, 7, 7, 0.90);
+  --knob-top: #b88b4a;
+  --knob-mid: #3f3126;
+  --knob-bot: #181310;
+  --knob-line: #4ade80;
+  --text-main: #f6ebe1;
+  --text-muted: #b09a88;
+  --vu-low: #4ade80;
+  --vu-mid: #d9a441;
+  --vu-high: #e03131;
+}
+
 /* ==================== BACKDROP & FX CANVAS ==================== */
 #bgLayer {
   position: fixed;
@@ -104,6 +161,9 @@ body.theme-cyberpunk {
 .bg-nixie { background-image: url("/static/assets/nixie_bg.jpg"); }
 .bg-ghibli { background-image: url("/static/assets/ghibli_bg.jpg"); }
 .bg-cyberpunk { background-image: url("/static/assets/cyberpunk_bg.jpg"); }
+.bg-wow { background-image: url("/static/assets/wow_bg.jpg"); }
+.bg-overwatch { background-image: url("/static/assets/overwatch_bg.jpg"); }
+.bg-warhammer { background-image: url("/static/assets/warhammer_bg.jpg"); }
 
 .bg-vignette {
   position: absolute;
@@ -323,6 +383,10 @@ body.video-fullscreen .cast-mixer-pane { display: none; }
   display: flex;
   gap: 6px;
   flex-wrap: nowrap;
+}
+
+.pop-row-sub {
+  margin-top: 6px;
 }
 
 .pop-row .t-dot {
@@ -1205,6 +1269,30 @@ body.theme-cyberpunk .clock-sec {
 
 .deck-card-head {
   margin-bottom: 8px;
+}
+
+.bank-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bank-auto-pill {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.48);
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.bank-auto-pill.active {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--accent);
 }
 
 .bank-pills {
