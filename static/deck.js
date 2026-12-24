@@ -12,8 +12,8 @@
 
   var DEFAULT_GAME_THEMES = {
     wow: ["wow", "warcraft", "world of warcraft"],
-    overwatch: ["overwatch", "ow2"],
-    warhammer: ["warhammer", "dawn of war", "dow", "space marine", "darktide", "rogue trader"],
+    warhammer: ["warhammer", "dawn of war", "dow2", "dow3", "soulstorm", "darkcrusade", "space marine", "darktide", "rogue trader"],
+    overwatch: ["overwatch"],
     cyberpunk: ["helldivers", "squadrons", "no man", "deadlock", "cyberpunk", "valorant", "halo", "destiny", "risk of rain", "stellaris", "starfield", "apex", "cs2", "counter-strike", "league"],
     ghibli: ["runescape", "dragonwilds", "manor lords", "northgard", "enshrouded", "palworld", "tavern", "eldegarde", "skyrim", "baldur", "valheim", "elden", "stardew", "minecraft", "terraria", "pummel", "shape of dreams"],
     nixie: ["diablo", "slay the spire", "7 days", "7days", "factorio", "rimworld", "civ", "path of exile", "doom", "fallout", "tarkov"]
@@ -430,7 +430,7 @@
   }
 
   function resolveGameTheme(gameName) {
-    var low = String(gameName || "").toLowerCase().trim();
+    var low = String(gameName || "").toLowerCase().replace(/\.exe$/, "").trim();
     if (!low || IGNORED_AUTO_PROCS.indexOf(low) !== -1) return null;
     for (var k in customGameThemes) {
       if (Object.prototype.hasOwnProperty.call(customGameThemes, k) && low.indexOf(k.toLowerCase()) !== -1) {

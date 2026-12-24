@@ -637,6 +637,7 @@ user32.IsIconic.argtypes = [wintypes.HWND]
 user32.IsIconic.restype = wintypes.BOOL
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
 user32.GetWindowRect.restype = wintypes.BOOL
+user32.GetForegroundWindow.restype = wintypes.HWND
 
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -1912,9 +1913,11 @@ def _collect_ai_telemetry() -> dict[str, Any]:
     llama_url = str(cfg.get("llama_cpp_url") or "http://127.0.0.1:8080").rstrip("/")
     llama_online = False
     llama_models: list[dict[str, Any]] = []
+    llama_label = ""
     try:
         mdata = _fetch_json_url(f"{llama_url}/v1/models", timeout=0.25)
         llama_online = True
+        llama_label = "LLAMA.CPP (8080)"
         for m in (mdata.get("data") or [])[:4]:
             if isinstance(m, dict) and m.get("id"):
                 llama_models.append({
@@ -1927,6 +1930,42 @@ def _collect_ai_telemetry() -> dict[str, Any]:
                 })
     except Exception:
         pass
+
+    # Fallback: detect OpenAI-compatible llama-swap / llama-server on port 11434 when Ollama isn't running
+    if not ollama_online and not llama_online:
+        try:
+            rdata = _fetch_json_url(f"{ollama_url}/running", timeout=0.25)
+            llama_online = True
+            llama_label = "LLAMA-SWAP (11434)"
+            running_list = rdata.get("running") if isinstance(rdata, dict) else rdata
+            for item in (running_list or [])[:4]:
+                mname = item.get("model") if isinstance(item, dict) else str(item)
+                if mname:
+                    llama_models.append({
+                        "name": Path(str(mname)).name[:28],
+                        "vram_gb": 0.0,
+                        "params": "",
+                        "quant": "LOADED",
+                        "context": 0,
+                        "source": "LLAMA-SWAP",
+                    })
+        except Exception:
+            try:
+                mdata2 = _fetch_json_url(f"{ollama_url}/v1/models", timeout=0.25)
+                llama_online = True
+                llama_label = "LLAMA-SWAP (11434)"
+                for m in (mdata2.get("data") or [])[:4]:
+                    if isinstance(m, dict) and m.get("id"):
+                        llama_models.append({
+                            "name": Path(str(m["id"])).name[:28],
+                            "vram_gb": 0.0,
+                            "params": "",
+                            "quant": "READY",
+                            "context": 0,
+                            "source": "LLAMA-SWAP",
+                        })
+            except Exception:
+                pass
 
     ai_procs_agg: dict[str, int] = {}
     try:
@@ -1960,6 +1999,7 @@ def _collect_ai_telemetry() -> dict[str, Any]:
         },
         "llama_cpp": {
             "online": llama_online,
+            "label": llama_label,
             "models": llama_models,
         },
         "sheldon": {
@@ -2039,8 +2079,15 @@ async def sounds_manager_page():
     return FileResponse(STATIC_DIR / "sounds.html")
 
 
+def _require_localhost(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Button editor is restricted to localhost")
+
+
 @app.get("/buttons")
-async def buttons_editor_page():
+async def buttons_editor_page(request: Request):
+    _require_localhost(request)
     return FileResponse(STATIC_DIR / "buttons.html")
 
 
@@ -2152,7 +2199,8 @@ async def api_deck_config_get():
 
 
 @app.post("/api/deck/config")
-async def api_deck_config_save(body: dict[str, Any]):
+async def api_deck_config_save(request: Request, body: dict[str, Any]):
+    _require_localhost(request)
     cfg = load_deck_config()
     if "buttons" in body:
         incoming = body["buttons"]

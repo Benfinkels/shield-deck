@@ -172,7 +172,7 @@
         meta: oll.online ? ((oll.running ? oll.running.length : 0) + " LOADED · " + (oll.installed_count || 0) + " AVAIL") : "OFFLINE"
       },
       {
-        name: "LLAMA.CPP (8080)",
+        name: lcp.label || "LLAMA.CPP (8080)",
         online: !!lcp.online,
         meta: lcp.online ? ((lcp.models ? lcp.models.length : 0) + " MODEL(S) READY") : "OFFLINE"
       },
@@ -299,7 +299,7 @@
   if (window.LiveIdle && window.LiveIdle.registerScene) {
     window.LiveIdle.registerScene({
       id: "ai_telemetry",
-      order: 25,
+      order: 60,
       tab: "06 AI / GPU",
       init: function (h) { host = h; },
       onEnter: function () { fetchAiTelemetry(true); },

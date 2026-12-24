@@ -213,6 +213,7 @@
     let currentBank = 0;
     let selectedIdx = 0;
     let dragSrcIdx = null;
+    let macroJsonError = false;
 
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -365,11 +366,12 @@
           '<div class="field"><label>Camera Snapshot JPEG URL</label><input type="text" id="edUrl" value="' + esc(btn.url || "") + '" placeholder="https://192.168.1.x/cgi-bin/currentpic.cgi" /></div>' +
           '<div class="field"><label>Basic Auth (optional, user:pass)</label><input type="text" id="edAuth" value="' + esc(btn.auth || "") + '" /></div>';
       } else if (btn.type === "idle_show") {
-        extraHtml = '<div class="field"><label>Target Scene Index (0=Starforge, 1=Telemetry, 2=AI/GPU, 3=Earth, 4=Command, 5=Dungeon)</label><input type="number" id="edScene" min="0" max="10" value="' + (btn.scene != null ? btn.scene : 0) + '" /></div>';
+        extraHtml = '<div class="field"><label>Target Scene Index (0=Starforge, 1=Telemetry, 2=Earth, 3=Command, 4=Dungeon, 5=AI/GPU)</label><input type="number" id="edScene" min="0" max="10" value="' + (btn.scene != null ? btn.scene : 0) + '" /></div>';
       } else if (btn.type === "macro") {
         const steps = Array.isArray(btn.steps) ? btn.steps : [];
         extraHtml = '<div class="field"><label>Macro Steps (JSON array of steps)</label>' +
-          '<textarea id="edMacroSteps" rows="5" style="font-family:Consolas,monospace;font-size:12px;">' + esc(JSON.stringify(steps, null, 2)) + '</textarea></div>';
+          '<textarea id="edMacroSteps" rows="5" style="font-family:Consolas,monospace;font-size:12px;">' + esc(JSON.stringify(steps, null, 2)) + '</textarea>' +
+          '<div id="edMacroErr" class="hint" style="color:#f87171;display:none;"></div></div>';
       }
 
       body.innerHTML =
@@ -391,8 +393,15 @@
       const typeEl = document.getElementById("edType");
       if (typeEl) typeEl.onchange = e => { btn.type = e.target.value; renderAll(); };
       bind("edKeys", e => { btn.keys = e.target.value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean); });
+      macroJsonError = false;
       const actEl = document.getElementById("edAudioAct");
-      if (actEl) actEl.onchange = e => { btn.action = e.target.value; };
+      if (actEl) actEl.onchange = e => {
+        btn.action = e.target.value;
+        const tgtEl = document.getElementById("edAudioTarget");
+        const val = tgtEl ? tgtEl.value.trim() : (btn.id_target || btn.key || "");
+        if (btn.action === "media_key") { btn.key = val; delete btn.id_target; }
+        else { btn.id_target = val; delete btn.key; }
+      };
       bind("edAudioTarget", e => {
         if (btn.action === "media_key") { btn.key = e.target.value.trim(); delete btn.id_target; }
         else { btn.id_target = e.target.value.trim(); delete btn.key; }
@@ -407,7 +416,17 @@
       const shEl = document.getElementById("edSheldon");
       if (shEl) shEl.onchange = e => { btn.requires_sheldon = e.target.checked; };
       bind("edMacroSteps", e => {
-        try { const parsed = JSON.parse(e.target.value); if (Array.isArray(parsed)) btn.steps = parsed; } catch (_) {}
+        const errEl = document.getElementById("edMacroErr");
+        try {
+          const parsed = JSON.parse(e.target.value);
+          if (!Array.isArray(parsed)) throw new Error("Macro steps must be a JSON array");
+          btn.steps = parsed;
+          macroJsonError = false;
+          if (errEl) errEl.style.display = "none";
+        } catch (err) {
+          macroJsonError = true;
+          if (errEl) { errEl.textContent = "Invalid JSON: " + err.message; errEl.style.display = "block"; }
+        }
       });
       document.querySelectorAll("#icoPicker .ico-opt").forEach(el => {
         el.onclick = () => { btn.icon = el.getAttribute("data-ico"); renderAll(); };
@@ -472,7 +491,8 @@
       const b = buttons[selectedIdx];
       if (!b) return;
       const copy = JSON.parse(JSON.stringify(b));
-      copy.id = b.id + "_copy";
+      const baseId = String(b.id || "btn").replace(/_copy[a-z0-9]*$/, "").slice(0, 30);
+      copy.id = baseId + "_copy" + Date.now().toString(36).slice(-4);
       buttons.splice(selectedIdx + 1, 0, copy);
       selectedIdx++;
       currentBank = Math.floor(selectedIdx / BANK_SIZE);
@@ -504,6 +524,11 @@
     };
     document.getElementById("btnReloadCfg").onclick = loadConfig;
     document.getElementById("btnSaveAll").onclick = async () => {
+      if (macroJsonError) {
+        const st = document.getElementById("saveStatus");
+        st.textContent = "Fix invalid Macro JSON before saving.";
+        return;
+      }
       const gtObj = {};
       gameThemes.forEach(t => { if (t.keyword.trim()) gtObj[t.keyword.trim().toLowerCase()] = t.theme; });
       const rulesPayload = bankRules.map(r => ({
