@@ -78,6 +78,15 @@
     if (sys.theme === "cyberpunk") {
       return { a1: "#00f0ff", a2: "#ff2a85", dim: "rgba(0,240,255,0.20)", bg: "#050912", txt: "#e8fcff", mut: "#7aa8bd" };
     }
+    if (sys.theme === "wow") {
+      return { a1: "#f0b429", a2: "#38bdf8", dim: "rgba(240,180,41,0.22)", bg: "#070b16", txt: "#fdf6e3", mut: "#a9b8d4" };
+    }
+    if (sys.theme === "overwatch") {
+      return { a1: "#f99e1a", a2: "#38d9ff", dim: "rgba(249,158,26,0.22)", bg: "#0a0f18", txt: "#f4f8fc", mut: "#93a8c4" };
+    }
+    if (sys.theme === "warhammer") {
+      return { a1: "#e03131", a2: "#4ade80", dim: "rgba(224,49,49,0.22)", bg: "#0b0808", txt: "#f6ebe1", mut: "#b09a88" };
+    }
     return { a1: "#ff8c2e", a2: "#ffd085", dim: "rgba(255,140,46,0.22)", bg: "#080706", txt: "#fff1dc", mut: "#bba283" };
   }
 

@@ -767,6 +767,31 @@ def _get_user_idle_seconds() -> int:
     return 0
 
 
+def _get_foreground_proc_and_title() -> tuple[str, str]:
+    """Read-only foreground window process name and title (zero focus steal)."""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return "", ""
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc_name = ""
+        if pid.value:
+            try:
+                proc_name = psutil.Process(pid.value).name()
+            except Exception:
+                proc_name = ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        title = ""
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(min(length + 1, 128))
+            user32.GetWindowTextW(hwnd, buf, len(buf))
+            title = buf.value.strip()[:48]
+        return proc_name, title
+    except Exception:
+        return "", ""
+
+
 class DisplayPowerMonitor:
     """Zero-CPU hidden Win32 window listening to WM_POWERBROADCAST display & suspend events."""
 
@@ -1055,6 +1080,7 @@ class AudioBridge:
                 pass
             self._screen_locked = screen_locked
             user_idle_s = _get_user_idle_seconds()
+            active_proc, active_title = _get_foreground_proc_and_title()
 
             self._telemetry = {
                 "cpu": cpu, "ram": ram,
@@ -1071,6 +1097,8 @@ class AudioBridge:
                 "screen_locked": screen_locked,
                 "desk_awake": bool(self._display.display_on) and not bool(self._display.suspended) and not screen_locked,
                 "user_idle_s": user_idle_s,
+                "active_proc": active_proc,
+                "active_title": active_title,
             }
             tick_n += 1
             self._stop.wait(2.5)
@@ -1766,6 +1794,192 @@ async def api_live_desk():
     return JSONResponse(await asyncio.to_thread(_refresh_live_desk))
 
 
+_ai_tele_lock = threading.Lock()
+_ai_tele_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_AI_AGENT_PROCS = {
+    "ollama.exe": "Ollama",
+    "ollama_llama_server.exe": "Ollama Runner",
+    "llama-server.exe": "llama.cpp",
+    "lm studio.exe": "LM Studio",
+    "antigravity.exe": "Antigravity",
+    "cursor.exe": "Cursor",
+    "claude.exe": "Claude",
+    "code.exe": "VS Code",
+    "devenv.exe": "Visual Studio",
+}
+
+
+def _collect_ai_telemetry() -> dict[str, Any]:
+    now = time.monotonic()
+    with _ai_tele_lock:
+        if _ai_tele_cache["data"] is not None and (now - _ai_tele_cache["ts"]) < 2.0:
+            return _ai_tele_cache["data"]
+
+    cfg = load_deck_config()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    gpus: list[dict[str, Any]] = []
+    gpu_procs: list[dict[str, Any]] = []
+
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,temperature.gpu,utilization.gpu,utilization.memory,power.draw,power.limit,memory.used,memory.total,fan.speed,clocks.gr",
+                "--format=csv,noheader,nounits",
+            ],
+            timeout=1.5,
+            creationflags=flags,
+        ).decode("utf-8", errors="ignore").strip()
+        for line in out.splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            if len(parts) < 8:
+                continue
+            def _f(idx: int) -> float | None:
+                try:
+                    v = parts[idx]
+                    return None if not v or "N/A" in v or "Supported" in v else float(v)
+                except Exception:
+                    return None
+            v_used = _f(6)
+            v_tot = _f(7)
+            gpus.append({
+                "name": parts[0][:28],
+                "temp_c": int(round(_f(1))) if _f(1) is not None else None,
+                "util_pct": int(round(_f(2))) if _f(2) is not None else None,
+                "mem_util_pct": int(round(_f(3))) if _f(3) is not None else None,
+                "power_w": int(round(_f(4))) if _f(4) is not None else None,
+                "power_limit_w": int(round(_f(5))) if _f(5) is not None else None,
+                "vram_used_gb": round(v_used / 1024.0, 2) if v_used is not None else None,
+                "vram_total_gb": round(v_tot / 1024.0, 2) if v_tot is not None else None,
+                "fan_pct": int(round(_f(8))) if len(parts) > 8 and _f(8) is not None else None,
+                "clock_mhz": int(round(_f(9))) if len(parts) > 9 and _f(9) is not None else None,
+            })
+    except Exception:
+        pass
+
+    try:
+        pout = subprocess.check_output(
+            ["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits"],
+            timeout=1.5,
+            creationflags=flags,
+        ).decode("utf-8", errors="ignore").strip()
+        for line in pout.splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            if len(parts) >= 3:
+                try:
+                    mb = int(float(parts[2]))
+                except Exception:
+                    mb = 0
+                gpu_procs.append({
+                    "pid": parts[0],
+                    "name": Path(parts[1]).stem[:20],
+                    "vram_mb": mb,
+                })
+        gpu_procs.sort(key=lambda x: x["vram_mb"], reverse=True)
+        gpu_procs = gpu_procs[:6]
+    except Exception:
+        pass
+
+    ollama_url = str(cfg.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
+    ollama_online = False
+    ollama_running: list[dict[str, Any]] = []
+    ollama_installed = 0
+    try:
+        ps_data = _fetch_json_url(f"{ollama_url}/api/ps", timeout=0.35)
+        ollama_online = True
+        for m in (ps_data.get("models") or []):
+            if not isinstance(m, dict):
+                continue
+            det = m.get("details") or {}
+            vram_b = float(m.get("size_vram") or m.get("size") or 0)
+            ollama_running.append({
+                "name": str(m.get("name") or m.get("model") or "")[:28],
+                "vram_gb": round(vram_b / (1024 ** 3), 2) if vram_b > 0 else 0.0,
+                "params": str(det.get("parameter_size") or ""),
+                "quant": str(det.get("quantization_level") or ""),
+                "context": int(m.get("context_length") or 0),
+                "source": "OLLAMA",
+            })
+    except Exception:
+        pass
+    if ollama_online:
+        try:
+            tags_data = _fetch_json_url(f"{ollama_url}/api/tags", timeout=0.35)
+            ollama_installed = len(tags_data.get("models") or [])
+        except Exception:
+            pass
+
+    llama_url = str(cfg.get("llama_cpp_url") or "http://127.0.0.1:8080").rstrip("/")
+    llama_online = False
+    llama_models: list[dict[str, Any]] = []
+    try:
+        mdata = _fetch_json_url(f"{llama_url}/v1/models", timeout=0.25)
+        llama_online = True
+        for m in (mdata.get("data") or [])[:4]:
+            if isinstance(m, dict) and m.get("id"):
+                llama_models.append({
+                    "name": Path(str(m["id"])).name[:28],
+                    "vram_gb": 0.0,
+                    "params": "",
+                    "quant": "GGUF",
+                    "context": 0,
+                    "source": "LLAMA.CPP",
+                })
+    except Exception:
+        pass
+
+    ai_procs_agg: dict[str, int] = {}
+    try:
+        for p in psutil.process_iter(["name", "memory_info"]):
+            nm = (p.info.get("name") or "").lower()
+            if nm in _AI_AGENT_PROCS:
+                lbl = _AI_AGENT_PROCS[nm]
+                mi = p.info.get("memory_info")
+                mb = int(round(mi.rss / (1024 * 1024))) if mi else 0
+                ai_procs_agg[lbl] = ai_procs_agg.get(lbl, 0) + mb
+    except Exception:
+        pass
+    ai_procs = [
+        {"name": k, "ram_mb": v}
+        for k, v in sorted(ai_procs_agg.items(), key=lambda kv: kv[1], reverse=True)[:6]
+    ]
+
+    snap_tele = engine.snapshot().get("telemetry", {})
+    sheldon_models = [
+        {"name": str(m)[:28], "vram_gb": 0.0, "params": "", "quant": "REMOTE", "context": 0, "source": "SHELDON"}
+        for m in (snap_tele.get("sheldon_models") or [])
+    ]
+
+    data = {
+        "gpus": gpus,
+        "gpu_procs": gpu_procs,
+        "ollama": {
+            "online": ollama_online,
+            "running": ollama_running,
+            "installed_count": ollama_installed,
+        },
+        "llama_cpp": {
+            "online": llama_online,
+            "models": llama_models,
+        },
+        "sheldon": {
+            "online": snap_tele.get("sheldon_online"),
+            "models": sheldon_models,
+        },
+        "ai_procs": ai_procs,
+        "ts": int(time.time()),
+    }
+    with _ai_tele_lock:
+        _ai_tele_cache["ts"] = now
+        _ai_tele_cache["data"] = data
+    return data
+
+
+@app.get("/api/ai_telemetry")
+async def api_ai_telemetry():
+    return JSONResponse(await asyncio.to_thread(_collect_ai_telemetry))
+
+
 @app.get("/api/life_rpg")
 async def api_life_rpg():
     snap = engine.snapshot()
@@ -1823,6 +2037,11 @@ async def api_command(body: dict[str, Any]):
 @app.get("/sounds")
 async def sounds_manager_page():
     return FileResponse(STATIC_DIR / "sounds.html")
+
+
+@app.get("/buttons")
+async def buttons_editor_page():
+    return FileResponse(STATIC_DIR / "buttons.html")
 
 
 @app.get("/api/sounds/devices")
@@ -1913,7 +2132,77 @@ async def api_sounds_upload(
 @app.get("/api/deck/buttons")
 async def api_deck_buttons():
     cfg = load_deck_config()
-    return {"buttons": cfg.get("buttons", []), "game_themes": cfg.get("game_themes", {})}
+    return {
+        "buttons": cfg.get("buttons", []),
+        "game_themes": cfg.get("game_themes", {}),
+        "bank_rules": cfg.get("bank_rules", []),
+        "bank_names": cfg.get("bank_names", []),
+    }
+
+
+@app.get("/api/deck/config")
+async def api_deck_config_get():
+    cfg = load_deck_config()
+    return {
+        "buttons": cfg.get("buttons", []),
+        "game_themes": cfg.get("game_themes", {}),
+        "bank_rules": cfg.get("bank_rules", []),
+        "bank_names": cfg.get("bank_names", []),
+    }
+
+
+@app.post("/api/deck/config")
+async def api_deck_config_save(body: dict[str, Any]):
+    cfg = load_deck_config()
+    if "buttons" in body:
+        incoming = body["buttons"]
+        if not isinstance(incoming, list):
+            raise HTTPException(status_code=400, detail="buttons must be a list")
+        cleaned: list[dict[str, Any]] = []
+        for idx, b in enumerate(incoming):
+            if not isinstance(b, dict):
+                continue
+            item = dict(b)
+            item["id"] = str(item.get("id") or f"btn_{idx + 1}").strip()[:40]
+            item["label"] = str(item.get("label") or item["id"]).strip()[:20]
+            item["sub"] = str(item.get("sub") or "").strip()[:24]
+            item["type"] = str(item.get("type") or "hotkey").strip()
+            cleaned.append(item)
+        if body.get("preserve_sounds"):
+            existing_sounds = [b for b in cfg.get("buttons", []) if isinstance(b, dict) and b.get("type") == "sound"]
+            cleaned = [b for b in cleaned if b.get("type") != "sound"] + existing_sounds
+        cfg["buttons"] = cleaned
+
+    if "game_themes" in body and isinstance(body["game_themes"], dict):
+        cfg["game_themes"] = {
+            str(k).strip().lower(): str(v).strip().lower()
+            for k, v in body["game_themes"].items()
+            if str(k).strip() and str(v).strip()
+        }
+
+    if "bank_names" in body and isinstance(body["bank_names"], list):
+        cfg["bank_names"] = [str(x).strip()[:16] for x in body["bank_names"][:8]]
+
+    if "bank_rules" in body and isinstance(body["bank_rules"], list):
+        rules_clean = []
+        for r in body["bank_rules"][:16]:
+            if not isinstance(r, dict):
+                continue
+            try:
+                bank_idx = int(r.get("bank", 0))
+            except Exception:
+                continue
+            matches = [str(m).strip().lower() for m in (r.get("match") or []) if str(m).strip()]
+            rules_clean.append({
+                "bank": max(0, min(7, bank_idx)),
+                "name": str(r.get("name") or f"BANK {bank_idx + 1}").strip()[:16],
+                "match": matches,
+            })
+        cfg["bank_rules"] = rules_clean
+
+    save_deck_config(cfg)
+    notified = await api_reload_clients()
+    return {"ok": True, "notified": notified.get("notified", 0)}
 
 
 @app.post("/api/deck/trigger")

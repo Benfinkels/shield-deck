@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  var THEMES = ["nixie", "ghibli", "cyberpunk"];
+  var THEMES = ["nixie", "ghibli", "cyberpunk", "wow", "overwatch", "warhammer"];
   var currentTheme = localStorage.getItem("shield_deck_theme") || "nixie";
   if (THEMES.indexOf(currentTheme) === -1) currentTheme = "nixie";
   var autoThemeEnabled = localStorage.getItem("shield_auto_theme") !== "0";
@@ -11,11 +11,23 @@
   var customGameThemes = {};
 
   var DEFAULT_GAME_THEMES = {
-    cyberpunk: ["overwatch", "warhammer", "dawn of war", "dow", "space marine", "helldivers", "squadrons", "no man", "deadlock", "cyberpunk", "valorant", "halo", "destiny", "risk of rain", "stellaris", "starfield", "apex", "cs2", "counter-strike", "league"],
-    ghibli: ["wow", "warcraft", "runescape", "dragonwilds", "manor lords", "northgard", "enshrouded", "palworld", "tavern", "eldegarde", "skyrim", "baldur", "valheim", "elden", "stardew", "minecraft", "terraria", "pummel", "shape of dreams"],
+    wow: ["wow", "warcraft", "world of warcraft"],
+    overwatch: ["overwatch", "ow2"],
+    warhammer: ["warhammer", "dawn of war", "dow", "space marine", "darktide", "rogue trader"],
+    cyberpunk: ["helldivers", "squadrons", "no man", "deadlock", "cyberpunk", "valorant", "halo", "destiny", "risk of rain", "stellaris", "starfield", "apex", "cs2", "counter-strike", "league"],
+    ghibli: ["runescape", "dragonwilds", "manor lords", "northgard", "enshrouded", "palworld", "tavern", "eldegarde", "skyrim", "baldur", "valheim", "elden", "stardew", "minecraft", "terraria", "pummel", "shape of dreams"],
     nixie: ["diablo", "slay the spire", "7 days", "7days", "factorio", "rimworld", "civ", "path of exile", "doom", "fallout", "tarkov"]
   };
   var IGNORED_AUTO_PROCS = ["standby", "steam", "battle.net", "epicgameslauncher", "riotclientservices", "ea", "ubisoft"];
+
+  var autoBankEnabled = localStorage.getItem("shield_auto_bank") !== "0";
+  var bankRules = [];
+  var bankNames = [];
+  var lastAutoBankContext = "";
+  var DEFAULT_BANK_RULES = [
+    { bank: 1, name: "CODING", match: ["code", "antigravity", "cursor", "devenv", "pycharm", "idea64", "windowsterminal", "wt", "rider"] },
+    { bank: 2, name: "MEDIA", match: ["chrome", "msedge", "firefox", "brave", "spotify", "vlc", "mpv", "obs64"] }
+  ];
 
   var CHANNELS = [
     { id: "master", name: "MASTER", sub: "SPEAKERS", volume: 0.8, muted: false, peak: 0, active: true },
@@ -456,6 +468,19 @@
         lastAutoGame = "";
         syncAutoThemePill();
         showToast("AUTO GAME THEME " + (autoThemeEnabled ? "ON" : "OFF"));
+      });
+    }
+
+    var autoBankBtn = document.getElementById("btnAutoBank");
+    if (autoBankBtn) {
+      autoBankBtn.classList.toggle("active", autoBankEnabled);
+      autoBankBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        autoBankEnabled = !autoBankEnabled;
+        localStorage.setItem("shield_auto_bank", autoBankEnabled ? "1" : "0");
+        lastAutoBankContext = "";
+        autoBankBtn.classList.toggle("active", autoBankEnabled);
+        showToast("AUTO DECK BANK " + (autoBankEnabled ? "ON" : "OFF"));
       });
     }
 
@@ -1268,15 +1293,20 @@
       .then(function (data) {
         var all = data.buttons || [];
         customGameThemes = data.game_themes || {};
+        bankRules = Array.isArray(data.bank_rules) ? data.bank_rules : [];
+        bankNames = Array.isArray(data.bank_names) ? data.bank_names : [];
         deckButtons = [];
         sfxButtons = [];
         for (var i = 0; i < all.length; i++) {
           if (all[i].type === "sound") sfxButtons.push(all[i]);
           else deckButtons.push(all[i]);
         }
+        var totalBanks = getTotalBanks();
         var bankWrap = document.getElementById("bankPills");
-        if (bankWrap) bankWrap.style.display = getTotalBanks() > 1 ? "flex" : "none";
-        if (currentBank >= getTotalBanks()) currentBank = 0;
+        if (bankWrap) bankWrap.style.display = totalBanks > 1 ? "flex" : "none";
+        var autoBankEl = document.getElementById("btnAutoBank");
+        if (autoBankEl) autoBankEl.style.display = totalBanks > 1 ? "inline-block" : "none";
+        if (currentBank >= totalBanks) currentBank = 0;
         renderBankPills();
         renderDeckGrid();
         renderSfxFullGrid();
@@ -1320,6 +1350,50 @@
     return Math.max(1, Math.ceil(deckButtons.length / BANK_SIZE));
   }
 
+  function getBankLabel(idx) {
+    var nm = bankNames[idx];
+    if (nm && String(nm).trim()) return String(nm).trim().toUpperCase().slice(0, 12);
+    for (var i = 0; i < bankRules.length; i++) {
+      if (Number(bankRules[i].bank) === idx && bankRules[i].name) {
+        return String(bankRules[i].name).trim().toUpperCase().slice(0, 12);
+      }
+    }
+    return "B" + (idx + 1);
+  }
+
+  function updateDeckHeaderTitle() {
+    var el = document.getElementById("deckCardTitle");
+    if (!el) return;
+    var lbl = getBankLabel(currentBank);
+    el.textContent = lbl === ("B" + (currentBank + 1)) ? "STREAM DECK" : ("DECK · " + lbl);
+  }
+
+  function resolveContextBank(activeProc, activeGame) {
+    var total = getTotalBanks();
+    if (total <= 1) return null;
+    var procLow = String(activeProc || "").toLowerCase().replace(/\.exe$/, "").trim();
+    var gameLow = String(activeGame || "").toLowerCase().trim();
+    var rules = bankRules.length ? bankRules : DEFAULT_BANK_RULES;
+
+    for (var i = 0; i < rules.length; i++) {
+      var r = rules[i];
+      var targetBank = Number(r.bank);
+      if (isNaN(targetBank) || targetBank < 0 || targetBank >= total) continue;
+      var list = Array.isArray(r.match) ? r.match : [];
+      for (var j = 0; j < list.length; j++) {
+        var kw = String(list[j] || "").toLowerCase().replace(/\.exe$/, "").trim();
+        if (!kw) continue;
+        if ((procLow && procLow.indexOf(kw) !== -1) || (gameLow && gameLow !== "standby" && gameLow.indexOf(kw) !== -1)) {
+          return { bank: targetBank, name: r.name || getBankLabel(targetBank) };
+        }
+      }
+    }
+    if (gameLow && gameLow !== "standby" && IGNORED_AUTO_PROCS.indexOf(gameLow) === -1) {
+      return { bank: 0, name: getBankLabel(0) };
+    }
+    return null;
+  }
+
   function renderBankPills() {
     var wrap = document.getElementById("bankPills");
     if (!wrap) return;
@@ -1331,6 +1405,7 @@
         btn.className = "bank-pill" + (idx === currentBank ? " active" : "");
         btn.setAttribute("data-bank", String(idx));
         btn.textContent = "B" + (idx + 1);
+        btn.title = getBankLabel(idx);
         btn.addEventListener("click", function (e) {
           e.stopPropagation();
           setBank(idx, idx > currentBank ? 1 : -1);
@@ -1338,6 +1413,7 @@
         wrap.appendChild(btn);
       })(i);
     }
+    updateDeckHeaderTitle();
   }
 
   function setBank(idx, slideDir) {
@@ -1350,6 +1426,7 @@
     for (var j = 0; j < pills.length; j++) {
       pills[j].classList.toggle("active", j === currentBank);
     }
+    updateDeckHeaderTitle();
     renderDeckGrid(slideDir);
   }
 
@@ -1617,16 +1694,31 @@
     if (tele.voice_agy_status !== undefined) {
       voiceAgyStatus = tele.voice_agy_status;
     }
-    if (autoThemeEnabled && channelMap.game && channelMap.game.active && channelMap.game.sub) {
-      var gName = String(channelMap.game.sub);
-      if (gName !== lastAutoGame) {
-        var matched = resolveGameTheme(gName);
+    var activeGameSub = (channelMap.game && channelMap.game.active && channelMap.game.sub) ? String(channelMap.game.sub) : "";
+    var fgProc = tele.active_proc ? String(tele.active_proc) : "";
+
+    if (autoThemeEnabled) {
+      var themeCandidate = activeGameSub || fgProc;
+      if (themeCandidate && themeCandidate !== lastAutoGame) {
+        var matched = resolveGameTheme(themeCandidate);
         if (matched) {
-          lastAutoGame = gName;
+          lastAutoGame = themeCandidate;
           if (matched !== currentTheme) {
             setTheme(matched);
-            showToast("AUTO THEME: " + matched.toUpperCase() + " (" + gName.toUpperCase() + ")");
+            showToast("AUTO THEME: " + matched.toUpperCase() + " (" + themeCandidate.replace(/\.exe$/i, "").toUpperCase() + ")");
           }
+        }
+      }
+    }
+
+    if (autoBankEnabled && getTotalBanks() > 1) {
+      var ctxKey = fgProc + "|" + activeGameSub;
+      if (ctxKey !== lastAutoBankContext) {
+        lastAutoBankContext = ctxKey;
+        var ctxMatch = resolveContextBank(fgProc, activeGameSub);
+        if (ctxMatch && ctxMatch.bank !== currentBank) {
+          setBank(ctxMatch.bank, ctxMatch.bank > currentBank ? 1 : -1);
+          showToast("AUTO BANK: B" + (ctxMatch.bank + 1) + " · " + String(ctxMatch.name || "").toUpperCase());
         }
       }
     }
@@ -1805,6 +1897,8 @@
   var sprWarm = makeGlowSprite(32, "rgba(255,248,195,0.95)", "rgba(246,200,95,0.45)", "rgba(246,200,95,0)");
   var sprMint = makeGlowSprite(32, "rgba(215,255,238,0.92)", "rgba(110,231,183,0.42)", "rgba(110,231,183,0)");
   var sprAmber = makeGlowSprite(28, "rgba(255,215,130,0.9)", "rgba(255,120,25,0.38)", "rgba(255,100,15,0)");
+  var sprArcane = makeGlowSprite(32, "rgba(220,245,255,0.95)", "rgba(56,189,248,0.46)", "rgba(56,189,248,0)");
+  var sprCrimson = makeGlowSprite(28, "rgba(255,190,170,0.92)", "rgba(224,49,49,0.45)", "rgba(224,49,49,0)");
   var sprLantern = makeGlowSprite(96, "rgba(255,218,118,0.72)", "rgba(255,175,55,0.26)", "rgba(255,160,40,0)");
   var sprCloud = makeGlowSprite(64, "rgba(195,228,238,0.34)", "rgba(195,228,238,0.13)", "rgba(195,228,238,0)");
 
@@ -1821,6 +1915,8 @@
   var sprNixieTop = makeVStrip(128, "rgba(255,115,20,0.78)", "rgba(255,95,15,0.22)", "rgba(255,95,15,0)");
   var sprNixieBot = makeVStrip(128, "rgba(255,95,15,0)", "rgba(255,95,15,0.22)", "rgba(255,110,18,0.72)");
   var sprCyberScan = makeVStrip(96, "rgba(0,240,255,0)", "rgba(0,240,255,0.45)", "rgba(0,240,255,0)");
+  var sprOwScan = makeVStrip(80, "rgba(249,158,26,0)", "rgba(249,158,26,0.38)", "rgba(249,158,26,0)");
+  var sprAuspexScan = makeVStrip(88, "rgba(74,222,128,0)", "rgba(74,222,128,0.30)", "rgba(74,222,128,0)");
 
   function resizeCanvases() {
     // Ambient FX at 0.75x CSS res = 4x less pixel fillrate on Tegra K1 while soft glows look identical!
@@ -1967,6 +2063,59 @@
         fxCtx.fillStyle = "#ffffff";
         fxCtx.fillRect(px - 2, py - 2, 4, 4);
       }
+    } else if (currentTheme === "wow") {
+      // World of Warcraft: drifting golden & arcane blue rune motes
+      for (var wi2 = 0; wi2 < motes.length; wi2++) {
+        var wm = motes[wi2];
+        wm.y += wm.vy * (1.2 + energy * 2.0);
+        if (wm.y < -0.02) { wm.y = 1.02; wm.x = Math.random(); }
+        var wmx = wm.x * w + Math.sin(t * 0.0014 + wm.phase) * 22;
+        var wmy = wm.y * h;
+        var wsz = wm.r * (9 + energy * 4);
+        fxCtx.globalAlpha = 0.36 + 0.54 * (0.5 + 0.5 * Math.sin(t * 0.0028 + wm.phase));
+        fxCtx.drawImage((wi2 % 2 === 0) ? sprWarm : sprArcane, wmx - wsz * 0.5, wmy - wsz * 0.5, wsz, wsz);
+      }
+      fxCtx.globalAlpha = 1;
+    } else if (currentTheme === "overwatch") {
+      // Overwatch: clean amber tactical scan sweep + corner pulse chevrons
+      var owY = ((t * 0.05) % (h + 100)) - 80;
+      fxCtx.globalAlpha = 0.16 + energy * 0.24;
+      fxCtx.drawImage(sprOwScan, 0, owY, w, 80);
+      fxCtx.globalAlpha = 1;
+
+      var opad = 14;
+      fxCtx.lineWidth = 2.2;
+      for (var op = 0; op < packets.length; op++) {
+        var opk = packets[op];
+        opk.t = (opk.t + opk.speed * (1.4 + energy * 1.5)) % 1;
+        var opx = 0, opy = 0, otx = 0, oty = 0;
+        var otail = 30;
+        if (opk.edge === 0) { opx = opad + opk.t * (w - opad * 2); opy = opad; otx = opx - otail; oty = opy; }
+        else if (opk.edge === 1) { opx = w - opad; opy = opad + opk.t * (h - opad * 2); otx = opx; oty = opy - otail; }
+        else if (opk.edge === 2) { opx = w - opad - opk.t * (w - opad * 2); opy = h - opad; otx = opx + otail; oty = opy; }
+        else { opx = opad; opy = h - opad - opk.t * (h - opad * 2); otx = opx; oty = opy + otail; }
+        fxCtx.strokeStyle = opk.magenta ? "rgba(56, 217, 255, 0.8)" : "rgba(249, 158, 26, 0.85)";
+        fxCtx.beginPath();
+        fxCtx.moveTo(otx, oty);
+        fxCtx.lineTo(opx, opy);
+        fxCtx.stroke();
+      }
+    } else if (currentTheme === "warhammer") {
+      // Warhammer 40K: auspex green scanline + rising crimson forge embers
+      var whY = ((t * 0.038) % (h + 100)) - 88;
+      fxCtx.globalAlpha = 0.18 + energy * 0.22;
+      fxCtx.drawImage(sprAuspexScan, 0, whY, w, 88);
+      for (var wh = 0; wh < motes.length; wh++) {
+        var whm = motes[wh];
+        whm.y += whm.vy * (1.5 + energy * 2.5);
+        if (whm.y < -0.02) { whm.y = 1.02; whm.x = Math.random(); }
+        var whx = whm.x * w + Math.sin(t * 0.0018 + whm.phase) * 14;
+        var why = whm.y * h;
+        var whsz = whm.r * (8 + energy * 3.5);
+        fxCtx.globalAlpha = 0.4 + 0.5 * (0.5 + 0.5 * Math.sin(t * 0.0036 + whm.phase));
+        fxCtx.drawImage((wh % 3 === 0) ? sprAmber : sprCrimson, whx - whsz * 0.5, why - whsz * 0.5, whsz, whsz);
+      }
+      fxCtx.globalAlpha = 1;
     }
 
     if (currentMode === "mixer") {
@@ -2088,7 +2237,7 @@
           gCtx.fill();
         }
       }
-    } else {
+    } else if (currentTheme === "cyberpunk") {
       // Cyberpunk Neon Spectrum Bars + Oscilloscope
       gCtx.fillStyle = "rgba(6, 10, 18, 0.88)";
       gCtx.fillRect(0, 0, gw, gh);
@@ -2130,6 +2279,88 @@
       gCtx.strokeStyle = "#00f0ff";
       gCtx.lineWidth = 1.8;
       gCtx.stroke();
+    }
+
+    if (currentTheme === "wow") {
+      // Azeroth Arcane & Gold Rune Dial
+      gCtx.fillStyle = "rgba(8, 12, 24, 0.90)";
+      gCtx.fillRect(0, 0, gw, gh);
+      var wcx = gw * 0.5, wcy = gh * 0.52, wr = Math.min(gw, gh) * 0.36;
+      gCtx.strokeStyle = "rgba(240, 180, 41, 0.38)";
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.arc(wcx, wcy, wr, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.strokeStyle = "#38bdf8";
+      gCtx.lineWidth = 3;
+      var wSpan = Math.max(0.2, Math.min(1, masterPeak * 1.2 + 0.12)) * Math.PI * 2;
+      gCtx.beginPath();
+      gCtx.arc(wcx, wcy, wr - 6, -Math.PI * 0.5 + t * 0.001, -Math.PI * 0.5 + t * 0.001 + wSpan);
+      gCtx.stroke();
+      gCtx.strokeStyle = "#f0b429";
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      for (var wx = 12; wx <= gw - 12; wx += 4) {
+        var wIdx = Math.floor((wx / gw) * (waveHistory.length - 1));
+        var wy = wcy + Math.sin(wx * 0.06 + t * 0.004) * (5 + waveHistory[wIdx] * 20);
+        if (wx === 12) gCtx.moveTo(wx, wy); else gCtx.lineTo(wx, wy);
+      }
+      gCtx.stroke();
+      gCtx.fillStyle = "#fdf6e3";
+      gCtx.font = "800 10px Consolas, monospace";
+      gCtx.textAlign = "center";
+      gCtx.fillText("AZEROTH · " + Math.round(masterPeak * 100) + "%", wcx, gh - 8);
+    } else if (currentTheme === "overwatch") {
+      // Overwatch Tactical Ultimate Meter + Audio Bars
+      gCtx.fillStyle = "rgba(11, 16, 26, 0.90)";
+      gCtx.fillRect(0, 0, gw, gh);
+      var ocx = gw * 0.28, ocy = gh * 0.52, orad = Math.min(gw * 0.2, gh * 0.36);
+      var ultPct = Math.min(1, Math.max(0.08, masterPeak * 1.15 + 0.15));
+      gCtx.strokeStyle = "rgba(255,255,255,0.12)";
+      gCtx.lineWidth = 5;
+      gCtx.beginPath(); gCtx.arc(ocx, ocy, orad, 0, Math.PI * 2); gCtx.stroke();
+      gCtx.strokeStyle = "#f99e1a";
+      gCtx.beginPath(); gCtx.arc(ocx, ocy, orad, -Math.PI * 0.5, -Math.PI * 0.5 + ultPct * Math.PI * 2); gCtx.stroke();
+      gCtx.fillStyle = "#f4f8fc";
+      gCtx.font = "800 13px Consolas, monospace";
+      gCtx.textAlign = "center";
+      gCtx.fillText(Math.round(ultPct * 100) + "%", ocx, ocy + 5);
+      // Right-side tactical equalizer bars
+      var obars = 12, ox0 = gw * 0.52, obw = (gw * 0.43) / obars;
+      for (var ob = 0; ob < obars; ob++) {
+        var oIdx = Math.floor((ob / obars) * (waveHistory.length - 1));
+        var obh = Math.max(5, Math.min(gh - 18, (waveHistory[oIdx] * 1.4 + 0.1) * (gh - 20)));
+        gCtx.fillStyle = (ob % 3 === 0) ? "#38d9ff" : "#f99e1a";
+        gCtx.fillRect(ox0 + ob * obw, gh - 10 - obh, obw - 2.5, obh);
+      }
+    } else if (currentTheme === "warhammer") {
+      // Warhammer 40K Auspex Radar + Vox Waveform
+      gCtx.fillStyle = "rgba(10, 8, 8, 0.92)";
+      gCtx.fillRect(0, 0, gw, gh);
+      var rcx = gw * 0.26, rcy = gh * 0.52, rrad = Math.min(gw * 0.2, gh * 0.38);
+      gCtx.strokeStyle = "rgba(74, 222, 128, 0.25)";
+      gCtx.lineWidth = 1;
+      gCtx.beginPath(); gCtx.arc(rcx, rcy, rrad, 0, Math.PI * 2); gCtx.stroke();
+      gCtx.beginPath(); gCtx.arc(rcx, rcy, rrad * 0.55, 0, Math.PI * 2); gCtx.stroke();
+      var sweep = (t * 0.0022) % (Math.PI * 2);
+      gCtx.strokeStyle = "#4ade80";
+      gCtx.lineWidth = 2;
+      gCtx.beginPath(); gCtx.moveTo(rcx, rcy); gCtx.lineTo(rcx + Math.cos(sweep) * rrad, rcy + Math.sin(sweep) * rrad); gCtx.stroke();
+      // Right-side Imperial Vox-Caster trace
+      gCtx.strokeStyle = "#e03131";
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      var vx0 = gw * 0.5;
+      for (var vx = vx0; vx <= gw - 10; vx += 4) {
+        var vIdx = Math.floor(((vx - vx0) / (gw - vx0)) * (waveHistory.length - 1));
+        var vy = gh * 0.52 + Math.sin(vx * 0.09 - t * 0.01) * (4 + waveHistory[vIdx] * 24);
+        if (vx === vx0) gCtx.moveTo(vx, vy); else gCtx.lineTo(vx, vy);
+      }
+      gCtx.stroke();
+      gCtx.fillStyle = "#d9a441";
+      gCtx.font = "800 9.5px Consolas, monospace";
+      gCtx.textAlign = "right";
+      gCtx.fillText("AUSPEX // VOX", gw - 10, 16);
     }
   }
 
